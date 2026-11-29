@@ -41,8 +41,16 @@ const yearLevelSqlExpression = (column) => {
 
 const getAssignedYearLevels = (officerId) => new Promise((resolve, reject) => {
   db.query(
-    'SELECT year_level FROM officer_year_level_assignments WHERE officer_id = ?',
-    [officerId],
+    `SELECT year_level FROM officer_year_level_assignments WHERE officer_id = ?
+     UNION
+     SELECT scholars.year_level
+     FROM scholar_groups scoped_groups
+     JOIN scholar_group_members members ON members.group_id = scoped_groups.id
+     JOIN users scholars ON scholars.scholar_id = members.scholar_id AND scholars.role = 'scholar'
+     WHERE scoped_groups.assigned_staff_id = ?
+       AND scholars.year_level IS NOT NULL
+       AND TRIM(scholars.year_level) <> ''`,
+    [officerId, officerId],
     (err, rows) => {
       if (err) return reject(err);
       resolve(rows.map(row => row.year_level));

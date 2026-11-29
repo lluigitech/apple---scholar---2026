@@ -29,9 +29,9 @@ router.get('/notifications/compliance-due', officerController.getComplianceDueRe
 router.get('/duties', officerController.getDuties);
 
 // ── Attendance ─────────────────────────────────────────────
-router.get('/attendance',                requireRole(['admin', 'staff'], { action: 'VIEW_ATTENDANCE', resourceType: 'attendance' }), officerController.getAttendance);    // ?duty_id=1
-router.post('/attendance',               requireRole(['admin', 'staff'], { action: 'RECORD_ATTENDANCE', resourceType: 'attendance' }), officerController.markAttendance);
-router.patch('/attendance/:id/checkout', requireRole(['admin', 'staff'], { action: 'UPDATE_ATTENDANCE', resourceType: 'attendance' }), officerController.markCheckout);
+router.get('/attendance',                requireRole(['officer'], { action: 'VIEW_ATTENDANCE', resourceType: 'attendance' }), officerController.getAttendance);    // ?duty_id=1
+router.post('/attendance',               requireRole(['officer'], { action: 'RECORD_ATTENDANCE', resourceType: 'attendance' }), officerController.markAttendance);
+router.patch('/attendance/:id/checkout', requireRole(['officer'], { action: 'UPDATE_ATTENDANCE', resourceType: 'attendance' }), officerController.markCheckout);
 
 router.get('/reports/compliance-summary', verifyToken, requireRole(['officer'], { action: 'VIEW_ATTENDANCE', resourceType: 'attendance' }), officerController.getComplianceSummary);
 router.get('/assigned-year-levels', verifyToken, requireRole(['officer']), officerController.getAssignedYearLevels);

@@ -63,7 +63,7 @@ const getLevelLabel = (val) => ALL_LEVELS.find(o => o.value === val)?.label || v
 
 const ROLE_OPTIONS = [
     { value: 'scholar', label: 'Scholars' },
-    { value: 'staff',   label: 'Staff'    },
+    { value: 'officer', label: 'Officers' },
 ];
 
 const PRIORITY_CONFIG = {
@@ -75,14 +75,12 @@ const PRIORITY_CONFIG = {
 const SOURCE_CONFIG = {
     admin:   { label: 'Admin'   },
     officer: { label: 'Officer' },
-    staff:   { label: 'Staff'   },
 };
 
 const SOURCE_TABS = [
     { key: 'all',     label: 'All'     },
     { key: 'admin',   label: 'Admin'   },
     { key: 'officer', label: 'Officer' },
-    { key: 'staff',   label: 'Staff'   },
 ];
 
 const PRIORITY_TABS = [
@@ -98,7 +96,7 @@ function PriorityIcon({ priority, size = 12 }) {
     return <Info size={size} />;
 }
 
-// KPI card (same as StaffAnnouncement)
+// KPI card
 const KPICard = ({ icon: Icon, label, value, accent }) => (
     <div className="min-w-0 h-full" style={{ ...cardWrap, padding: 'clamp(14px, 3vw, 18px)' }}>
         <div className="flex items-center gap-3 sm:gap-4">
@@ -519,7 +517,7 @@ const OfficerAnnouncement = () => {
                             <p className="staff-page-eyebrow">OFFICER PORTAL</p>
                             <h1 className="staff-page-title">Announcements</h1>
                             <p className="staff-page-description">
-                                Create and manage announcements for scholars and staff.
+                                Create and manage announcements for scholars and officers.
                             </p>
                         </div>
                         <div className="flex items-center gap-2.5 flex-wrap flex-shrink-0">
@@ -641,8 +639,7 @@ const GlobalStyle = () => (
         .hover-lift:hover:not(:disabled) { opacity: 0.9; }
 
         /* ── Page header ── */
-        /* Same class names as StaffAnnouncement. :where() keeps these at zero specificity,
-           so the shared staff-page-* styles win whenever they are loaded; otherwise this is the fallback. */
+        /* :where() keeps these styles easy to override when the shared page styles load. */
         :where(.staff-page-eyebrow) { font-family: 'Inter', 'Segoe UI', sans-serif; font-size: 0.7rem; font-weight: 700; letter-spacing: 0.1em; color: ${GOLD}; }
         :where(.staff-page-title) { font-family: 'Lora', Georgia, 'Times New Roman', serif; font-size: clamp(1.6rem, 4vw, 2rem); font-weight: 700; color: ${PRIMARY}; line-height: 1.15; margin-top: 3px; }
         :where(.staff-page-description) { font-family: 'Inter', 'Segoe UI', sans-serif; font-size: 0.9rem; color: ${MUTED}; margin-top: 6px; line-height: 1.55; }

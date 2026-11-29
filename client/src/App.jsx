@@ -31,21 +31,14 @@ import OfficerDashboard from './pages/Officer/OfficerDashboard';
 import OfficerManualValidation from './pages/Officer/OfficerManualValidation';
 import OfficerAnalytics from './pages/Officer/OfficerAnalytics';
 import OfficerAnnouncements from './pages/Officer/OfficerAnnouncements';
-import OfficerCommunication from './pages/Officer/OfficerCommunication';
 import OfficerReports from './pages/Officer/OfficerReports';
 import OfficerTaskAssignment from './pages/Officer/OfficerTaskAssignment';
 import OfficerSettings from './pages/Officer/OfficerSettings';
-
-// 📂 Staff Pages
-import StaffLayout from './components/Staff/StaffLayout';
-import StaffDashboard from './pages/Staff/StaffDashboard';
-import StaffDutyAssignment from './pages/Staff/StaffDutyAssignment';
+import OfficerDutyAssignment from './pages/Officer/OfficerDutyAssignment';
+import OfficerDutyAttendance from './pages/Officer/OfficerDutyAttendance';
+import OfficerOperationsOverview from './pages/Officer/OfficerOperationsOverview';
 import AdminDutyAssignment from './pages/Admin/AdminDutyAssignment';
 import AdminSettings from './pages/Admin/AdminSettings';
-import StaffDutyAttendance from './pages/Staff/StaffDutyAttendance';
-import StaffAnnouncement from './pages/Staff/StaffAnnouncement'; 
-import StaffAttendanceReports from './pages/Staff/StaffAttendanceReports';
-import StaffSettings from './pages/Staff/StaffSettings';
 
 // 📂 Scholar Pages
 import ScholarLayout from './components/Scholar/ScholarLayout';
@@ -78,7 +71,6 @@ const AccountSetupRoute = () => {
   const token = localStorage.getItem('token');
   const roleHome = {
     admin: '/admin',
-    staff: '/staff',
     officer: '/officer',
     scholar: '/scholar',
   };
@@ -214,25 +206,16 @@ function App() {
             <Route path="validation" element={<OfficerManualValidation />} />
             <Route path="analytics" element={<OfficerAnalytics />} />
             <Route path="announcements" element={<OfficerAnnouncements />} />
-            <Route path="communication" element={<OfficerCommunication />} />
+            <Route path="communication" element={<Navigate to="/officer/announcements" replace />} />
             <Route path="reports" element={<OfficerReports />} />
             <Route path="task-assignment" element={<OfficerTaskAssignment />} />
+            <Route path="duty-assignment" element={<OfficerDutyAssignment />} />
+            <Route path="duty-attendance" element={<OfficerDutyAttendance />} />
+            <Route path="attendance-reports" element={<Navigate to="/officer/reports" replace />} />
             <Route path="settings" element={<OfficerSettings />} />
           </Route>
 
-          {/* 🛡️ STAFF ROUTES */}
-          <Route path="/staff" element={
-            <ProtectedRoute allowedRoles="staff">
-              <StaffLayout />
-            </ProtectedRoute>
-          }>
-            <Route index element={<StaffDashboard />} />
-            <Route path="duty-assignment" element={<StaffDutyAssignment />} />
-            <Route path="announcements" element={<StaffAnnouncement />} />
-            <Route path="duty-attendance" element={<StaffDutyAttendance />} />
-            <Route path="attendance-reports" element={<StaffAttendanceReports />} />
-            <Route path="settings" element={<StaffSettings />} />
-          </Route>
+          <Route path="/staff/*" element={<Navigate to="/officer" replace />} />
 
           {/* 🛡️ SCHOLAR ROUTES */}
           <Route path="/scholar" element={

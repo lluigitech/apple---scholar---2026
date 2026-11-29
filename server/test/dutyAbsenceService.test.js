@@ -82,7 +82,7 @@ test('marks unrecorded assigned scholars absent one hour after the duty starts',
     assert.equal(queryCalls.at(-1).sql, 'RELEASE_CONNECTION');
 });
 
-test('emails duty creator and assigned staff once when system absences are recorded', async () => {
+test('emails duty creator and assigned officer once when system absences are recorded', async () => {
     const row = {
         duty_id: 7,
         title: 'Weekly Campus Cleanup',
@@ -97,10 +97,10 @@ test('emails duty creator and assigned staff once when system absences are recor
         creator_preferences: '{"emailNotifications":true}',
         scholar_id: 'AS-101',
         scholar_name: 'Absent Scholar',
-        staff_id: 2,
-        staff_name: 'Assigned Staff',
-        staff_email: 'staff@example.com',
-        staff_duty_attendance: 1,
+        officer_id: 2,
+        officer_name: 'Assigned Officer',
+        officer_email: 'officer@example.com',
+        officer_duty_attendance: 1,
         scholar_email: 'absent-one@example.com',
         is_makeup: 1,
     };
@@ -142,7 +142,7 @@ test('emails duty creator and assigned staff once when system absences are recor
         'absent-one@example.com',
         'absent-two@example.com',
         'creator@example.com',
-        'staff@example.com',
+        'officer@example.com',
     ]);
     const scholarAbsenceEmail = sentEmails.find(email => email.to === 'absent-one@example.com');
     const creatorAbsenceEmail = sentEmails.find(email => email.to === 'creator@example.com');

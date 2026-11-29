@@ -1,6 +1,6 @@
 const db = require('../config/db');
 
-const AUDIT_ROLES = new Set(['admin', 'officer', 'staff']);
+const AUDIT_ROLES = new Set(['admin', 'officer']);
 
 const normalizeRole = (role) => (
   typeof role === 'string' ? role.trim().toLowerCase() : ''

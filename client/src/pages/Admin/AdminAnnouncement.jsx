@@ -13,7 +13,7 @@ const authHeaders = () => ({
     headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
 });
 
-// ── Apple Scholar design system — same tokens as Officer/Staff Announcement ──
+// ── Apple Scholar design system ──
 const PRIMARY = '#6D2140';
 const GOLD = '#A9784E';
 const BG = '#F3EEE6';
@@ -63,7 +63,6 @@ const getLevelLabel = (val) => ALL_LEVELS.find(o => o.value === val)?.label || v
 
 const ROLE_OPTIONS = [
     { value: 'scholar', label: 'Scholars' },
-    { value: 'staff',   label: 'Staff'    },
     { value: 'officer', label: 'Officers' },
 ];
 const ALL_ROLES = ROLE_OPTIONS.map(r => r.value);
@@ -95,7 +94,7 @@ function PriorityIcon({ priority, size = 12 }) {
 
 const formatDate = (d) => formatAdminDate(d, { month: 'short' });
 
-// KPI card (same as Officer/Staff)
+// KPI card
 const KPICard = ({ icon: Icon, label, value, accent }) => (
     <div className="min-w-0 h-full" style={{ ...cardWrap, padding: 'clamp(14px, 3vw, 18px)' }}>
         <div className="flex items-center gap-3 sm:gap-4">
@@ -666,7 +665,7 @@ const AdminAnnouncement = () => {
                             <p className="staff-page-eyebrow">ADMIN PORTAL</p>
                             <h1 className="staff-page-title">Announcements</h1>
                             <p className="staff-page-description">
-                                Create, publish, and manage announcements across Scholars, Staff, and Officers.
+                                Create, publish, and manage announcements for Scholars and Officers.
                             </p>
                         </div>
                         <div className="flex items-center gap-2.5 flex-wrap flex-shrink-0">

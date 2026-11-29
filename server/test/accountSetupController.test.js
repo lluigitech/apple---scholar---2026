@@ -77,19 +77,19 @@ test('initial setup profile only returns allowed role details while password cha
   queryCalls.length = 0;
   profileUser = {
     login_id: 'STF-2026-001',
-    full_name: 'Staff User',
+    full_name: 'Officer User',
     email: 'staff@example.test',
-    role: 'staff',
+    role: 'officer',
     must_change_password: 1,
   };
 
-  const response = await invoke(controller.getProfile, { user: { id: 21, role: 'staff' } });
+  const response = await invoke(controller.getProfile, { user: { id: 21, role: 'officer' } });
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.body, {
     login_id: 'STF-2026-001',
-    full_name: 'Staff User',
+    full_name: 'Officer User',
     email: 'staff@example.test',
-    role: 'staff',
+    role: 'officer',
   });
   assert.doesNotMatch(JSON.stringify(response.body), /password/i);
 });
@@ -128,15 +128,15 @@ test('initial setup completes without a phone number and preserves existing phon
   queryCalls.length = 0;
   connectionUser = {
     id: 24,
-    role: 'staff',
+    role: 'officer',
     password: 'temporary-password',
     must_change_password: 1,
   };
 
   const response = await invoke(controller.completeSetup, {
-    user: { id: 24, role: 'staff' },
+    user: { id: 24, role: 'officer' },
     body: {
-      full_name: '  Staff User  ',
+      full_name: '  Officer User  ',
       email: ' STAFF@example.test ',
       current_password: 'temporary-password',
       new_password: 'new-secure-password',
@@ -146,7 +146,7 @@ test('initial setup completes without a phone number and preserves existing phon
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.body, {
     message: 'Account setup completed.',
-    full_name: 'Staff User',
+    full_name: 'Officer User',
     email: 'staff@example.test',
   });
 
@@ -154,7 +154,7 @@ test('initial setup completes without a phone number and preserves existing phon
   assert.ok(update);
   assert.match(update.sql, /SET full_name = \?, email = \?, password = \?, must_change_password = 0/);
   assert.doesNotMatch(update.sql, /phone/i);
-  assert.deepEqual(update.values.slice(0, 2), ['Staff User', 'staff@example.test']);
+  assert.deepEqual(update.values.slice(0, 2), ['Officer User', 'staff@example.test']);
   assert.match(update.values[2], /^\$2[aby]\$/);
   assert.equal(update.values[3], 24);
   assert.ok(queryCalls.some(({ sql }) => sql.startsWith('INSERT INTO audit_logs')));

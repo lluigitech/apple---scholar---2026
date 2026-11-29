@@ -3,7 +3,7 @@ const db = require('../config/db');
 const { logAuditEvent } = require('../utils/auditLogger');
 const { isValidPassword, PASSWORD_REQUIREMENTS_ERROR } = require('../utils/passwordPolicy');
 
-const ALLOWED_ROLES = new Set(['admin', 'staff', 'officer']);
+const ALLOWED_ROLES = new Set(['admin', 'officer']);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const query = (connection, sql, values = []) => connection.query(sql, values);
 const isFirstLogin = (value) => value === true || value === 1 || value === '1';

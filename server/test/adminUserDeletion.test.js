@@ -93,10 +93,10 @@ const invokeDelete = (userId = 9) => new Promise((resolve, reject) => {
 test('permanently deletes a non-scholar account and detaches shared records transactionally', async () => {
   targetUser = {
     id: 9,
-    scholar_id: 'STF-2026-0001',
-    full_name: 'Mistaken Staff',
+    scholar_id: 'OFF-2026-0001',
+    full_name: 'Former Staff Officer',
     email: 'mistaken@example.test',
-    role: 'staff',
+    role: 'officer',
   };
   activeAdmins = [];
   queryCalls = [];

@@ -272,7 +272,7 @@ export default function AttendanceReportsTab({
           <div className="flex flex-wrap items-start justify-between gap-3" style={{ marginBottom: 14 }}>
             <div>
               <h2 id="attendance-records-title" style={{ ...display, fontSize: '1.25rem', fontWeight: 600, color: INK }}>Attendance Records</h2>
-              <p style={{ ...body, fontSize: '0.82rem', color: MUTED, marginTop: 2 }}>Attendance records with assigned staff, duty date, and time for the selected month.</p>
+              <p style={{ ...body, fontSize: '0.82rem', color: MUTED, marginTop: 2 }}>Attendance records with assigned officers, duty date, and time for the selected month.</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span style={{ ...body, fontSize: '0.78rem', color: MUTED }}>View:</span>
@@ -334,7 +334,7 @@ export default function AttendanceReportsTab({
                 <table style={{ width: '100%', minWidth: 1000, borderCollapse: 'collapse' }}>
                   <thead>
                     <tr>
-                      {['#', 'Scholar Name', 'Student ID', 'Year Level', 'Group', 'Assigned Staff', 'Duty Date', 'Time', 'Status'].map(h => (
+                      {['#', 'Scholar Name', 'Student ID', 'Year Level', 'Group', 'Assigned Officer', 'Duty Date', 'Time', 'Status'].map(h => (
                         <th key={h} style={th}>{h}</th>
                       ))}
                     </tr>

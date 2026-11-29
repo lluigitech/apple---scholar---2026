@@ -81,8 +81,8 @@ exports.updateSettings = async (req, res) => {
 exports.getAccessLogs = async (req, res) => {
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const pageSize = Math.min(100, Math.max(1, Number.parseInt(req.query.pageSize, 10) || 25));
-    const conditions = ['logs.user_role IN (?, ?, ?)'];
-    const values = ['admin', 'staff', 'officer'];
+    const conditions = ['logs.user_role IN (?, ?)'];
+    const values = ['admin', 'officer'];
 
     for (const key of ['status', 'action', 'role']) {
         const value = req.query[key];

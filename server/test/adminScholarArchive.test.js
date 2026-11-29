@@ -123,7 +123,7 @@ test('archived user endpoint includes every role', async () => {
   assert.doesNotMatch(capturedSql, /role = 'scholar'/);
 });
 
-test('archiving a staff account updates its status and timestamp', async () => {
+test('archiving an officer account updates its status and timestamp', async () => {
   const statements = [];
   const connection = {
     beginTransaction: async () => {},
@@ -134,7 +134,7 @@ test('archiving a staff account updates its status and timestamp', async () => {
       statements.push({ sql, values });
       if (sql.includes("WHERE role = 'admin'")) return [[{ id: 1 }, { id: 2 }], []];
       if (sql.includes('FOR UPDATE') && sql.includes('WHERE id = ?')) {
-        return [[{ id: 8, scholar_id: 'STF-1', full_name: 'Test Staff', role: 'staff', status: 'active' }], []];
+        return [[{ id: 8, scholar_id: 'OFF-1', full_name: 'Test Officer', role: 'officer', status: 'active' }], []];
       }
       if (sql.startsWith('UPDATE users')) return [{ affectedRows: 1 }, []];
       throw new Error(`Unexpected query: ${sql}`);

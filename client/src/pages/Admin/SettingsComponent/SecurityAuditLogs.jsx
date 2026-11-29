@@ -54,14 +54,12 @@ const resultConfig = {
 const roleStyles = {
   admin:   { color: PRIMARY,   label: 'Admin' },
   officer: { color: BRONZE,    label: 'Officer' },
-  staff:   { color: SUCCESS,   label: 'Staff' },
   scholar: { color: '#7A6A58', label: 'Scholar' },
 };
 
 const ROLE_OPTIONS = [
-  { value: 'all',     label: 'Admin, Staff & Officer' },
+  { value: 'all',     label: 'Admin & Officer' },
   { value: 'admin',   label: 'Admin'    },
-  { value: 'staff',   label: 'Staff'    },
   { value: 'officer', label: 'Officer'  },
 ];
 
@@ -216,7 +214,7 @@ const SecurityAuditLogs = ({ embedded = false }) => {
       try {
         const res = await axios.get(`${API}/export/preview`, {
           ...getAuthHeaders(),
-          params: { type: 'audit', roles: 'admin,staff,officer' },
+          params: { type: 'audit', roles: 'admin,officer' },
         });
 
         if (res.data?.success && Array.isArray(res.data.data)) {
@@ -253,7 +251,7 @@ const SecurityAuditLogs = ({ embedded = false }) => {
     if (privacyLogsPage > 1) setPrivacyLoadingMore(true);
     axios.get(`${API}/admin/privacy/logs`, {
       ...getAuthHeaders(),
-      params: { page: privacyLogsPage, pageSize, roles: 'admin,staff,officer' },
+      params: { page: privacyLogsPage, pageSize, roles: 'admin,officer' },
     }).then(({ data }) => {
       if (!mounted) return;
       const rows = data.data || [];
@@ -318,7 +316,7 @@ const SecurityAuditLogs = ({ embedded = false }) => {
     return unified.filter((entry) => {
       const searchMatch = !term || [entry.userName, entry.userId, entry.resource, entry.resourceId, entry.details].some((f) => (f || '').toLowerCase().includes(term));
       const typeMatch = activityType === 'all' || entry.activityType === activityType;
-      const inScope = entry.role === 'admin' || entry.role === 'staff' || entry.role === 'officer';
+      const inScope = entry.role === 'admin' || entry.role === 'officer';
       const roleMatch = inScope && (roleFilter === 'all' || entry.role === roleFilter);
       const actionMatch = actionFilter === 'all' || entry.action === actionFilter;
       const resultMatch = resultFilter === 'all' || entry.result === resultFilter;

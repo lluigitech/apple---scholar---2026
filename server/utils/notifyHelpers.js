@@ -167,10 +167,11 @@ const getAnnouncementRecipients = async (announcementId) => {
     const targetRoles = normalizeRoleList(announcement.target_roles);
     const roleSource = targetRoles.length
         ? targetRoles
-        : (announcement.created_by_role ? [announcement.created_by_role] : ['scholar', 'staff', 'officer']);
+        : (announcement.created_by_role ? [announcement.created_by_role] : ['scholar', 'officer']);
     const roles = [...new Set(roleSource
         .map(role => String(role || '').trim().toLowerCase())
-        .filter(role => ['admin', 'scholar', 'staff', 'officer'].includes(role)))];
+        .map(role => role === 'staff' ? 'officer' : role)
+        .filter(role => ['admin', 'scholar', 'officer'].includes(role)))];
     if (!roles.length) throw new Error('Announcement has no valid recipient roles.');
 
     const targetLevels = normalizeTargetLevels(announcement.target_levels);
@@ -494,7 +495,7 @@ exports.sendDutyAttendanceStatusEmails = (dutyId, records, cb) => {
                     from: process.env.SMTP_FROM || process.env.SMTP_USER,
                     to: scholar.email,
                     subject: `Duty attendance update: ${dutyRows[0].title} — ${status}`,
-                    text: `Hello ${scholar.full_name || 'Scholar'},\n\nYour attendance for "${dutyRows[0].title}" on ${dutyRows[0].duty_date} has been recorded as ${status}.${Number(scholar.is_makeup) === 1 ? '\nThis attendance is for your makeup duty.' : ''}\n\nPlease contact your assigned staff if you believe this record is incorrect.`,
+                    text: `Hello ${scholar.full_name || 'Scholar'},\n\nYour attendance for "${dutyRows[0].title}" on ${dutyRows[0].duty_date} has been recorded as ${status}.${Number(scholar.is_makeup) === 1 ? '\nThis attendance is for your makeup duty.' : ''}\n\nPlease contact your assigned officer if you believe this record is incorrect.`,
                     html: buildDutyAttendanceStatusEmail({
                         recipientName: scholar.full_name,
                         duty: dutyRows[0],
@@ -554,7 +555,7 @@ exports.sendMakeupDutyAssignmentEmails = (scholarId, sourceDutyId, makeupDutyId,
                 FROM duty_group_assignments dga
                 JOIN scholar_groups g ON g.id = dga.group_id
                 JOIN users u ON u.id = g.assigned_staff_id
-                    AND LOWER(u.role) = 'staff' AND u.status = 'active'
+                    AND LOWER(u.role) = 'officer' AND u.status = 'active'
                 LEFT JOIN staff_notification_preferences_v2 preferences ON preferences.staff_id = u.id
                 WHERE dga.duty_id = ? AND u.email IS NOT NULL AND u.email <> ''
             `, [makeupDutyId]),
@@ -568,7 +569,7 @@ exports.sendMakeupDutyAssignmentEmails = (scholarId, sourceDutyId, makeupDutyId,
         if (scholar.email) recipients.push({ ...scholar, role: 'scholar', actionPath: '/scholar/duties' });
         for (const recipient of staff) {
             if (recipient.makeup_requests === 0) continue;
-            recipients.push({ ...recipient, role: 'staff', actionPath: '/staff/duties' });
+            recipients.push({ ...recipient, role: 'officer', actionPath: '/officer/duties' });
         }
 
         const transporter = getTransporter();
@@ -765,7 +766,6 @@ exports.sendAnnouncementNotifyEmails = (announcementId, cb) => {
                         actionUrl: getPortalUrl({
                             scholar: '/scholar/announcements',
                             officer: '/officer/announcements',
-                            staff: '/staff/announcements',
                             admin: '/admin/announcements',
                         }[String(recipient.role || '').toLowerCase()] || '/'),
                     }),
@@ -956,7 +956,7 @@ exports.sendComplianceAlerts = async () => {
             SELECT u.id, u.email, u.full_name, u.role, p.settings_json AS preferences
             FROM users u
             LEFT JOIN admin_preferences p ON p.user_id = u.id
-            WHERE u.role IN ('admin', 'staff', 'officer')
+            WHERE u.role IN ('admin', 'officer')
               AND u.status = 'active' AND u.email IS NOT NULL AND u.email <> ''
         `),
     ]);

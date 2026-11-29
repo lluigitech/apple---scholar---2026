@@ -3,7 +3,7 @@ const { buildReportSummaryHTML } = require('../services/reportSummaryTemplate');
 const { generateReportPdf } = require('../services/reportPdfService');
 const { getLogoBase64 } = require('../utils/logoLoader');
 
-const ALLOWED_ROLES = new Set(['officer', 'staff', 'admin']);
+const ALLOWED_ROLES = new Set(['officer', 'admin']);
 
 const getUserName = async (userId) => {
   const [rows] = await db.promise().query('SELECT full_name FROM users WHERE id = ? LIMIT 1', [userId]);
@@ -20,7 +20,7 @@ const exportReportSummaryPdf = async (req, res) => {
   try {
     const role = String(req.params.role || '').toLowerCase();
     if (!ALLOWED_ROLES.has(role)) {
-      return res.status(400).json({ success: false, message: 'Role must be officer, staff, or admin.' });
+      return res.status(400).json({ success: false, message: 'Role must be officer or admin.' });
     }
     if (req.user?.role !== role) {
       return res.status(403).json({ success: false, message: 'You can only export reports for your authenticated role.' });

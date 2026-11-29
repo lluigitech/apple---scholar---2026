@@ -5,7 +5,7 @@ import {
     LayoutDashboard,
     ClipboardCheck,
     ClipboardList,
-    Flag,
+    CalendarCheck,
     Megaphone,
     FileBarChart2,
     BarChart3,
@@ -70,6 +70,8 @@ const OfficerSidebar = ({ isOpen, onClose, collapsed = false }) => {
             items: [
                 { name: 'Manual Validation', path: '/officer/validation', icon: ClipboardCheck },
                 { name: 'Task Progress', path: '/officer/task-assignment', icon: ClipboardList },
+                { name: 'Duty Assignment', path: '/officer/duty-assignment', icon: ClipboardList },
+                { name: 'Duty Attendance', path: '/officer/duty-attendance', icon: CalendarCheck },
             ]
         },
         {

@@ -75,7 +75,7 @@ const visibleToUser = async (req, task, scholarAccount = null) => {
     );
   }
 
-  if (!targetLevels?.length || ['admin', 'staff'].includes(req.user?.role)) return true;
+  if (!targetLevels?.length || req.user?.role === 'admin') return true;
 
   if (req.user?.role === 'officer') {
     const assignedLevels = await getAssignedYearLevels(req.user.id);

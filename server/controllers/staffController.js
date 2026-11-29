@@ -2,21 +2,7 @@ const crypto = require('crypto');
 const db = require('../config/db');
 const dutyController = require('./dutyController');
 const { markEndedDutyAbsences } = require('../services/dutyAbsenceService');
-const { sendAnnouncementNotifyEmails } = require('../utils/notifyHelpers');
 const { applyOfficerYearLevelFilter } = require('../utils/officerAssignments');
-
-const applyStaffGroupFilter = (req, conditions, values, scholarColumn) => {
-    if (req.user?.role !== 'staff') return;
-
-    conditions.push(`EXISTS (
-        SELECT 1
-        FROM scholar_group_members scoped_members
-        JOIN scholar_groups scoped_groups ON scoped_groups.id = scoped_members.group_id
-        WHERE scoped_members.scholar_id = ${scholarColumn}
-          AND scoped_groups.assigned_staff_id = ?
-    )`);
-    values.push(req.user.id);
-};
 
 exports.getMakeupRequestData = async (req, res) => {
     const staffId = req.user.id;
@@ -54,7 +40,6 @@ exports.getMakeupRequestData = async (req, res) => {
 exports.getPendingScholars = (req, res) => {
     const conditions = ["u.role = 'scholar'"];
     const values = [];
-    applyStaffGroupFilter(req, conditions, values, 'u.scholar_id');
     applyOfficerYearLevelFilter(req, conditions, values).then(() => {
     const sql = `
         SELECT id, scholar_id, full_name, email, role, year_level, status, created_at
@@ -65,64 +50,6 @@ exports.getPendingScholars = (req, res) => {
         res.json(data);
     });
     }).catch(() => res.status(500).json({ error: 'Failed to resolve officer assignments.' }));
-};
-
-// ─── ANNOUNCEMENTS ────────────────────────────────────────────
-exports.getAnnouncements = (req, res) => {
-    const sql = `
-        SELECT a.id, a.title, a.content, a.priority, a.target_roles, a.target_levels,
-               a.created_by, a.created_by_role, a.is_active, a.created_at,
-               u.full_name AS created_by_name
-        FROM announcements a
-        LEFT JOIN users u ON u.id = a.created_by
-        WHERE a.is_active = 1 AND (JSON_CONTAINS(a.target_roles, '"staff"') OR a.created_by_role = 'staff')
-        ORDER BY a.created_at DESC
-    `;
-    db.query(sql, (err, results) => {
-        if (err) {
-            console.error('Error fetching staff announcements:', err);
-            return res.status(500).json({ error: 'Error fetching announcements' });
-        }
-        const parsed = results.map(row => ({
-            ...row,
-            target_roles: typeof row.target_roles === 'string' ? JSON.parse(row.target_roles || '[]') : (row.target_roles || []),
-            target_levels: typeof row.target_levels === 'string' ? JSON.parse(row.target_levels || '[]') : (row.target_levels || []),
-            created_by_role: String(row.created_by_role || '').trim().toLowerCase(),
-            created_by_name: row.created_by_name || (row.created_by ? 'Unknown' : 'System'),
-        }));
-        res.json(parsed);
-    });
-};
-
-exports.createAnnouncement = (req, res) => {
-    const { title, content, priority = 'info', target_levels = [] } = req.body;
-
-    if (!title || !content) {
-        return res.status(400).json({ error: 'title and content are required.' });
-    }
-
-    const creatorId = req.user?.id || null;
-    const creatorRole = req.user?.role || 'staff';
-    const sql = `
-        INSERT INTO announcements (title, content, priority, target_roles, target_levels, created_by, created_by_role, is_active, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 1, NOW())
-    `;
-    db.query(sql, [title, content, priority, JSON.stringify(['scholar']), JSON.stringify(target_levels), creatorId, creatorRole], (err, result) => {
-        if (err) {
-            console.error('Error creating staff announcement:', err);
-            return res.status(500).json({ error: 'Failed to create announcement.' });
-        }
-        res.status(201).json({ message: 'Announcement posted successfully.', id: result.insertId });
-    });
-};
-
-exports.notifyAnnouncement = (req, res) => {
-    const { id } = req.params;
-    sendAnnouncementNotifyEmails(id, (err, result) => {
-        if (err) return res.status(400).json({ error: 'Failed to send announcement notifications', detail: String(err) });
-        if (result && result.error) return res.status(400).json(result);
-        res.json(result);
-    });
 };
 
 exports.getDeadlines = (req, res) => {
@@ -210,7 +137,7 @@ exports.qrAttendance = (req, res) => {
         return res.status(400).json({ error: 'qr_value is required' });
 
     db.query(
-        "SELECT id, full_name, role FROM users WHERE qr_code LIKE ? AND role IN ('staff', 'admin')",
+        "SELECT id, full_name, role FROM users WHERE qr_code LIKE ? AND role IN ('officer', 'admin')",
         [`%${qr_value}%`],
         (err, users) => {
             if (err)           return res.status(500).json({ error: 'Database error' });
@@ -332,24 +259,22 @@ exports.reportDutyAttendance = (req, res) => {
     if (date_to)    { conditions.push('DATE(COALESCE(d.duty_date, da.marked_at)) <= ?');    values.push(date_to); }
     if (month)      { conditions.push("DATE_FORMAT(COALESCE(d.duty_date, da.marked_at), '%Y-%m') = ?"); values.push(month); }
     if (status)     { conditions.push('da.status = ?');               values.push(status); }
-    applyStaffGroupFilter(req, conditions, values, 'da.scholar_id');
-
     applyOfficerYearLevelFilter(req, conditions, values).then(() => {
     const sql = `
         SELECT u.full_name AS scholar, u.scholar_id, u.year_level,
             d.title AS duty, d.duty_date AS date, d.location,
             da.status, da.method, da.marked_at, da.check_out_at, da.is_makeup,
             COALESCE(g.group_name, 'Unassigned') AS group_name,
-            COALESCE(assigned_staff.full_name, 'Unassigned') AS assigned_staff
+            COALESCE(assigned_officer.full_name, 'Unassigned') AS assigned_officer
         FROM duty_attendance da
         JOIN users u ON u.scholar_id = da.scholar_id
         JOIN duties d ON d.id = da.duty_id
         LEFT JOIN scholar_group_members gm ON gm.scholar_id = da.scholar_id
             AND gm.group_id IN (SELECT group_id FROM duty_group_assignments WHERE duty_id = d.id)
         LEFT JOIN scholar_groups g ON g.id = gm.group_id
-        LEFT JOIN users assigned_staff ON assigned_staff.id = g.assigned_staff_id AND LOWER(assigned_staff.role) = 'staff'
+        LEFT JOIN users assigned_officer ON assigned_officer.id = g.assigned_staff_id AND LOWER(assigned_officer.role) = 'officer'
         ${conditions.length ? 'WHERE ' + conditions.join(' AND ') : ''}
-        GROUP BY da.id, u.full_name, u.scholar_id, u.year_level, d.title, d.duty_date, d.location, da.status, da.method, da.marked_at, da.check_out_at, da.is_makeup, g.group_name, assigned_staff.full_name
+        GROUP BY da.id, u.full_name, u.scholar_id, u.year_level, d.title, d.duty_date, d.location, da.status, da.method, da.marked_at, da.check_out_at, da.is_makeup, g.group_name, assigned_officer.full_name
         ORDER BY da.marked_at DESC, u.full_name
     `;
     console.log('[DEBUG] reportDutyAttendance req.query=', req.query, 'sql=', sql, 'values=', values);
@@ -369,8 +294,6 @@ exports.reportSubmissions = (req, res) => {
     if (scholar_id) { conditions.push('s.scholar_id = ?');           values.push(scholar_id); }
     if (date_from)  { conditions.push('DATE(s.submitted_at) >= ?');  values.push(date_from); }
     if (date_to)    { conditions.push('DATE(s.submitted_at) <= ?');  values.push(date_to); }
-    applyStaffGroupFilter(req, conditions, values, 's.scholar_id');
-
     applyOfficerYearLevelFilter(req, conditions, values).then(() => {
     const sql = `
         SELECT u.full_name AS scholar, u.scholar_id,
@@ -396,8 +319,6 @@ exports.reportRequirements = (req, res) => {
     if (scholar_id) { conditions.push('s.scholar_id = ?');           values.push(scholar_id); }
     if (date_from)  { conditions.push('DATE(s.submitted_at) >= ?');  values.push(date_from); }
     if (date_to)    { conditions.push('DATE(s.submitted_at) <= ?');  values.push(date_to); }
-    applyStaffGroupFilter(req, conditions, values, 's.scholar_id');
-
     applyOfficerYearLevelFilter(req, conditions, values).then(() => {
     const sql = `
         SELECT u.full_name AS scholar, u.scholar_id,
@@ -427,8 +348,6 @@ exports.reportActivities = (req, res) => {
     if (scholar_id) { conditions.push('da.scholar_id = ?');          values.push(scholar_id); }
     if (date_from)  { conditions.push('DATE(d.duty_date) >= ?');     values.push(date_from); }
     if (date_to)    { conditions.push('DATE(d.duty_date) <= ?');     values.push(date_to); }
-    applyStaffGroupFilter(req, conditions, values, 'da.scholar_id');
-
     applyOfficerYearLevelFilter(req, conditions, values).then(() => {
     const sql = `
         SELECT u.full_name AS scholar, u.scholar_id,

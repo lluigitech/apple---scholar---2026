@@ -406,7 +406,9 @@ exports.getAnnouncements = (req, res) => {
                 target_levels: typeof row.target_levels === 'string'
                     ? JSON.parse(row.target_levels || '[]')
                     : (row.target_levels || []),
-                created_by_role: String(row.created_by_role || '').trim().toLowerCase(),
+                created_by_role: String(row.created_by_role || '').trim().toLowerCase() === 'staff'
+                    ? 'officer'
+                    : String(row.created_by_role || '').trim().toLowerCase(),
                 created_by_name: row.created_by_name || (row.created_by ? 'Unknown' : 'System'),
                 scholar_year_level,
             }))
@@ -652,7 +654,7 @@ exports.getMyDuties = (req, res) => {
            AND dga.created_at > scholar_account.created_at
         LEFT JOIN scholar_groups g ON g.id = dga.group_id
         LEFT JOIN users assigned_staff ON assigned_staff.id = g.assigned_staff_id
-            AND LOWER(assigned_staff.role) IN ('staff', 'officer')
+            AND LOWER(assigned_staff.role) = 'officer'
         LEFT JOIN duty_makeup_permissions p ON p.makeup_duty_id = d.id
             AND p.scholar_id = ? AND p.status = 'approved' AND p.used_at IS NULL
         LEFT JOIN duty_attendance da ON da.duty_id = d.id AND da.scholar_id = ?

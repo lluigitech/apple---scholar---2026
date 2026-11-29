@@ -644,7 +644,9 @@ const getAuditReport = async (filters) => {
   const conditions = [];
   const values = [];
   const roles = Array.isArray(filters.roles)
-    ? [...new Set(filters.roles.filter((role) => ['admin', 'staff', 'officer'].includes(role)))]
+    ? [...new Set(filters.roles
+      .map((role) => role === 'staff' ? 'officer' : role)
+      .filter((role) => ['admin', 'officer'].includes(role)))]
     : null;
 
   if (roles && roles.length === 0) return [];
@@ -680,7 +682,7 @@ const getAuditReport = async (filters) => {
       ,al.result
      FROM audit_logs al
      JOIN users u ON u.id = al.user_id
-     WHERE u.role IN ('admin', 'officer', 'staff')
+     WHERE u.role IN ('admin', 'officer')
        ${conditions.length ? 'AND ' + conditions.join(' AND ') : ''}
      ORDER BY al.created_at DESC
      LIMIT 5000`,
@@ -713,11 +715,11 @@ const getDonorDutyReport = async (filters) => {
      JOIN duties d ON d.id = da.duty_id
      LEFT JOIN (
        SELECT dga.duty_id, gm.scholar_id,
-              GROUP_CONCAT(DISTINCT staff.full_name ORDER BY staff.full_name SEPARATOR ', ') AS assigned_staff
+              GROUP_CONCAT(DISTINCT officer.full_name ORDER BY officer.full_name SEPARATOR ', ') AS assigned_staff
        FROM duty_group_assignments dga
        JOIN scholar_group_members gm ON gm.group_id = dga.group_id
        LEFT JOIN scholar_groups sg ON sg.id = dga.group_id
-       LEFT JOIN users staff ON staff.id = sg.assigned_staff_id AND LOWER(staff.role) = 'staff'
+       LEFT JOIN users officer ON officer.id = sg.assigned_staff_id AND LOWER(officer.role) = 'officer'
        GROUP BY dga.duty_id, gm.scholar_id
      ) staff_names ON staff_names.duty_id = da.duty_id AND staff_names.scholar_id = da.scholar_id
      WHERE ${conditions.join(' AND ')}

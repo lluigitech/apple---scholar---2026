@@ -1474,7 +1474,7 @@ const DonorReportingCenter = () => {
         ) : (
           <>
             <AdminPageHeader
-              title="Donor Reporting Center"
+              title="Sponsored Reporting"
               description="Monthly scholarship impact, scholar progress, and donor-ready reports."
               className="mb-5"
               actions={

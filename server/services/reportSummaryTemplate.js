@@ -342,7 +342,7 @@ const buildReportSummaryHTML = ({
         <tbody>${safeRows || '<tr><td colspan="6" class="empty">No monthly letters available</td></tr>'}</tbody>
       </table>` : isAttendanceReport ? `<table class="attendance-table">
         <colgroup><col style="width:14%"><col style="width:17%"><col style="width:9%"><col style="width:13%"><col style="width:13%"><col style="width:20%"><col style="width:14%"></colgroup>
-        <thead><tr><th>SCHOLAR</th><th>STUDENT ID</th><th>GROUP</th><th>ASSIGNED STAFF</th><th>DUTY</th><th>ATTENDANCE TIME</th><th>STATUS</th></tr></thead>
+        <thead><tr><th>SCHOLAR</th><th>STUDENT ID</th><th>GROUP</th><th>ASSIGNED OFFICER</th><th>DUTY</th><th>ATTENDANCE TIME</th><th>STATUS</th></tr></thead>
         <tbody>${safeRows || '<tr><td colspan="7" class="empty">No attendance records available</td></tr>'}</tbody>
       </table>` : isExportReport ? exportGroups.map(group => `
         <section class="export-group">

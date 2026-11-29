@@ -297,7 +297,7 @@ const buildDutyAttendanceStatusEmail = ({ recipientName, duty = {}, status, isMa
       tone: isAbsent ? 'warning' : 'success',
       title: isAbsent ? 'Recorded absent' : 'Recorded present',
       body: isAbsent
-        ? 'If you believe this is incorrect, please contact your assigned staff.'
+        ? 'If you believe this is incorrect, please contact your assigned officer.'
         : isMakeup ? 'Your makeup duty attendance has been recorded.' : 'Your duty attendance has been recorded.',
     }),
     actionLabel: 'View My Duties',

@@ -27,7 +27,7 @@ const body = { fontFamily: "'Inter', 'Segoe UI', sans-serif" };
 
 const SETTING_FIELDS = [
     { key: 'missed_submission_deduction', label: 'Overdue required document', hint: 'Deduct points for each Admin-assigned document not submitted by its deadline. Late submissions are not accepted.', icon: FileText },
-    { key: 'late_duty_deduction', label: 'Late to duty', hint: 'Deduct points each time staff records a scholar as late for duty attendance', icon: CalendarClock },
+    { key: 'late_duty_deduction', label: 'Late to duty', hint: 'Deduct points each time an officer records a scholar as late for duty attendance', icon: CalendarClock },
     { key: 'absent_duty_deduction', label: 'Duty marked absent', hint: 'Flags and deducts points for each duty attendance recorded as absent', icon: UserX },
     { key: 'late_submission_deduction', label: 'No submission for a long time', hint: 'If no submission is recorded for more than 30 days after the last submission or account creation, deduct points. Deduct the same amount every additional 30 days, up to twice the configured amount.', icon: CalendarClock },
     { key: 'quality_drop_deduction', label: 'Low average submission quality', hint: 'Flags and deducts points for each 10-point band below a 50% average quality score', icon: BarChart3 },

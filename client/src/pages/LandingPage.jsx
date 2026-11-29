@@ -11,7 +11,6 @@ import {
   X,
   UserCog,
   ClipboardCheck,
-  Headset,
   GraduationCap,
   ChevronLeft,
   ChevronRight,
@@ -78,7 +77,7 @@ const features = [
   {
     Icon: BarChart2,
     title: 'Attendance & Duty Monitoring',
-    desc: 'Staff and officers can record attendance, manage duty logs, and monitor scholar participation through the portal.',
+    desc: 'Officers can record attendance, manage duty logs, and monitor scholar participation through the portal.',
   },
 ];
 
@@ -89,7 +88,7 @@ const workflowSteps = [
   },
   {
     title: 'Review and validate',
-    desc: 'Officers and staff verify submissions, assign follow-ups, and keep records accurate and timely.',
+    desc: 'Officers verify submissions, assign follow-ups, and keep records accurate and timely.',
   },
   {
     title: 'Track progress',
@@ -100,7 +99,6 @@ const workflowSteps = [
 const roles = [
   { role: 'Administrator', Icon: UserCog, desc: 'Manages users, compliance requirements, deadlines, reports, and overall system oversight.' },
   { role: 'Officer', Icon: ClipboardCheck, desc: 'Reviews scholar submissions, validates compliance records, and monitors progress closely.' },
-  { role: 'Staff', Icon: Headset, desc: 'Handles attendance, duty logs, announcements, and support tasks for scholars.' },
   { role: 'Scholar', Icon: GraduationCap, desc: 'Uploads requirements, tracks personal status, views announcements, and accesses duty-related information.' },
 ];
 
@@ -416,7 +414,7 @@ const LandingPage = () => {
           </p>
 
           <p className="anim-slide-up delay-300 max-w-[640px] mx-auto text-[15px] sm:text-base leading-[1.6] mb-7" style={{ color: INK_SOFT }}>
-            {isTagalog ? TAGALOG_COPY.heroDescription : 'A centralized portal for tracking compliance, reviewing correspondence, and monitoring academic progress across administrators, officers, staff, and scholars in the Apple Scholar Program.'}
+            {isTagalog ? TAGALOG_COPY.heroDescription : 'A centralized portal for tracking compliance, reviewing correspondence, and monitoring academic progress across administrators, officers, and scholars in the Apple Scholar Program.'}
           </p>
 
           <div className="anim-slide-up delay-400 flex flex-wrap gap-3 justify-center">

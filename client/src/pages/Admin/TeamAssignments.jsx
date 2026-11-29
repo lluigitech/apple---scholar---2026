@@ -97,7 +97,7 @@ const SegmentedTabs = ({ tab, setTab }) => (
   <div className="flex w-full gap-1" style={{ background: SURFACE, border: `1px solid ${BORDER}`, borderRadius: 14, padding: 5 }}>
     {[
       { id: 'officers', label: 'Officers' },
-      { id: 'staff', label: 'Staff' },
+      { id: 'groups', label: 'Officer Groups' },
     ].map(t => {
       const activeState = tab === t.id;
       return (
@@ -117,7 +117,7 @@ const SegmentedTabs = ({ tab, setTab }) => (
   </div>
 );
 
-// Directory roster entry (officer or staff)
+// Directory roster entry
 const DirectoryRow = ({ name, email, meta, selected, onClick }) => (
   <button onClick={onClick}
     className="w-full rounded-xl p-3 text-left transition-colors mb-1.5 last:mb-0 flex items-center gap-3"
@@ -180,7 +180,7 @@ const ToggleSwitch = ({ checked }) => (
   </span>
 );
 
-// Scholar-group access card — used in the Staff group panel
+// Scholar-group access card
 const GroupAccessCard = ({ name, count, checked, onClick }) => (
   <button onClick={onClick}
     className="w-full flex items-center gap-3 rounded-xl px-3.5 py-3 text-left transition-colors"
@@ -355,10 +355,10 @@ const OfficerPanel = ({ onStats }) => {
   );
 };
 
-// ── Staff tab ────────────────────────────────────────────────
-const StaffPanel = ({ onStats }) => {
+// ── Officer group access ─────────────────────────────────────
+const OfficerGroupsPanel = ({ onStats }) => {
   const pageSize = getAdminPageSize();
-  const [staff, setStaff] = useState([]);
+  const [officers, setOfficers] = useState([]);
   const [groups, setGroups] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [selectedGroups, setSelectedGroups] = useState([]);
@@ -378,26 +378,26 @@ const StaffPanel = ({ onStats }) => {
 
   const load = async () => {
     try {
-      const res = await axios.get(`${API}/admin/staff-assignments`, authHeaders());
-      setStaff(res.data.staff || []);
+      const res = await axios.get(`${API}/admin/officer-group-assignments`, authHeaders());
+      setOfficers(res.data.officers || []);
       setGroups(res.data.groups || []);
       const scholarsRes = await axios.get(`${API}/admin/scholar-groups/scholars`, authHeaders());
       setScholars(scholarsRes.data || []);
-      if (!selectedId && res.data.staff?.[0]) {
-        setSelectedId(res.data.staff[0].id);
-        setSelectedGroups(res.data.staff[0].assigned_groups?.map(group => group.id) || []);
+      if (!selectedId && res.data.officers?.[0]) {
+        setSelectedId(res.data.officers[0].id);
+        setSelectedGroups(res.data.officers[0].assigned_groups?.map(group => group.id) || []);
       }
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to load staff assignments.');
+      setError(err.response?.data?.error || 'Failed to load officer group assignments.');
     } finally { setLoading(false); }
   };
 
   useEffect(() => { load(); }, []);
 
   useEffect(() => {
-    onStats?.({ totalStaff: staff.length, totalGroups: groups.length });
+    onStats?.({ totalOfficers: officers.length, totalGroups: groups.length });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [staff, groups]);
+  }, [officers, groups]);
 
   const createGroup = async () => {
     if (!groupName.trim()) return;
@@ -446,29 +446,29 @@ const StaffPanel = ({ onStats }) => {
   const currentScholarPage = Math.min(scholarPage, scholarPageCount);
   const scholarPageStart = (currentScholarPage - 1) * pageSize;
   const paginatedScholars = visibleScholars.slice(scholarPageStart, scholarPageStart + pageSize);
-  const selectStaff = (person) => { setSelectedId(person.id); setSelectedGroups(person.assigned_groups?.map(group => group.id) || []); setEditing(false); setMessage(''); };
+  const selectOfficer = (person) => { setSelectedId(person.id); setSelectedGroups(person.assigned_groups?.map(group => group.id) || []); setEditing(false); setMessage(''); };
   const toggle = (id) => setSelectedGroups(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
   const save = async () => {
     if (!selectedId) return;
     setSaving(true); setMessage(''); setError('');
     try {
-      await axios.put(`${API}/admin/staff-assignments/${selectedId}`, { group_ids: selectedGroups }, authHeaders());
+      await axios.put(`${API}/admin/officer-group-assignments/${selectedId}`, { group_ids: selectedGroups }, authHeaders());
       setMessage('Assignment saved.');
       setEditing(false);
       await load();
-    } catch (err) { setError(err.response?.data?.error || 'Failed to save staff assignments.'); }
+    } catch (err) { setError(err.response?.data?.error || 'Failed to save officer group assignments.'); }
     finally { setSaving(false); }
   };
   const deleteAssignments = async () => {
-    if (!selectedId || !window.confirm('Remove every group this staff member has access to?')) return;
+    if (!selectedId || !window.confirm('Remove every group this officer has access to?')) return;
     setSaving(true); setMessage(''); setError('');
     try {
-      await axios.delete(`${API}/admin/staff-assignments/${selectedId}`, authHeaders());
+      await axios.delete(`${API}/admin/officer-group-assignments/${selectedId}`, authHeaders());
       setSelectedGroups([]);
       setEditing(false);
       setMessage('Assignments removed.');
       await load();
-    } catch (err) { setError(err.response?.data?.error || 'Failed to delete staff assignments.'); }
+    } catch (err) { setError(err.response?.data?.error || 'Failed to remove officer group assignments.'); }
     finally { setSaving(false); }
   };
   const saveGroupEdit = async (groupId) => {
@@ -506,7 +506,7 @@ const StaffPanel = ({ onStats }) => {
       setError(err.response?.data?.error || 'Failed to delete group.');
     }
   };
-  const selected = staff.find(person => person.id === selectedId);
+  const selected = officers.find(person => person.id === selectedId);
   const inputStyle = { ...body, color: INK, border: `1px solid ${BORDER}`, background: '#fff' };
   const unfiledCount = scholars.filter(s => !s.group_id).length;
 
@@ -517,7 +517,7 @@ const StaffPanel = ({ onStats }) => {
 
       {/* Directory + group access panel */}
       <div className="grid grid-cols-1 lg:grid-cols-[35%_1fr] gap-5 mb-5">
-        <Card icon={Users} title="Staff directory">
+        <Card icon={Users} title="Officers with group access">
           {loading ? (
             <div className="space-y-2">
               {Array(4).fill(0).map((_, i) => (
@@ -530,21 +530,21 @@ const StaffPanel = ({ onStats }) => {
                 </div>
               ))}
             </div>
-          ) : staff.length === 0
-            ? <EmptyState icon={Users} text="No staff available" />
-            : staff.map(person => (
+          ) : officers.length === 0
+            ? <EmptyState icon={Users} text="No officers available" />
+            : officers.map(person => (
                 <DirectoryRow key={person.id}
                   name={person.full_name} email={person.email}
                   meta={`${person.assigned_groups?.length || 0} group(s) assigned`}
                   selected={selectedId === person.id}
-                  onClick={() => selectStaff(person)} />
+                  onClick={() => selectOfficer(person)} />
               ))
           }
         </Card>
 
         <Card>
           {!selected ? (
-            <p style={{ ...body, fontSize: '0.82rem', color: MUTED }}>Select a staff member.</p>
+            <p style={{ ...body, fontSize: '0.82rem', color: MUTED }}>Select an officer.</p>
           ) : (
             <>
               <div className="flex items-start justify-between gap-3 flex-wrap pb-4" style={{ borderBottom: `1px solid ${BORDER}` }}>
@@ -555,7 +555,7 @@ const StaffPanel = ({ onStats }) => {
                   <div>
                     <p style={{ ...display, fontSize: '1.1rem', fontWeight: 700, color: INK }}>{selected.full_name}</p>
                     <p style={{ ...body, fontSize: '0.76rem', color: MUTED, marginTop: 2 }}>
-                      {editing ? 'Choose the groups this staff member should access.' : 'Viewing current group access.'}
+                      {editing ? 'Choose the groups this officer should access.' : 'Viewing current group access.'}
                     </p>
                   </div>
                 </div>
@@ -773,7 +773,7 @@ const StaffPanel = ({ onStats }) => {
 const TeamAssignments = () => {
   const [tab, setTab] = useState('officers');
   const [officerStats, setOfficerStats] = useState({ totalOfficers: 0, levelsCovered: 0 });
-  const [staffStats, setStaffStats] = useState({ totalStaff: 0, totalGroups: 0 });
+  const [groupStats, setGroupStats] = useState({ totalOfficers: 0, totalGroups: 0 });
 
   return (
     <div className="min-h-screen" style={{ background: BG, ...body }}>
@@ -787,15 +787,14 @@ const TeamAssignments = () => {
 
         <AdminPageHeader
           title="Access Control"
-          description="Control visibility of scholars by year level and scholar groups across Officers and Staff."
+          description="Control scholar visibility by year level and group assignment for Officers."
           className="mb-6"
         />
 
         {/* KPI row */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-5" style={{ marginBottom: 24 }}>
           <KpiCard icon={ShieldCheck} label="Total Officers" value={officerStats.totalOfficers} />
-          <KpiCard icon={Users} label="Total Staff" value={staffStats.totalStaff} />
-          <KpiCard icon={Folder} label="Scholar Groups" value={staffStats.totalGroups} />
+          <KpiCard icon={Folder} label="Scholar Groups" value={groupStats.totalGroups} />
           <KpiCard icon={GraduationCap} label="Year Levels Covered" value={officerStats.levelsCovered} />
         </div>
 
@@ -808,8 +807,8 @@ const TeamAssignments = () => {
         <div style={{ display: tab === 'officers' ? 'block' : 'none' }}>
           <OfficerPanel onStats={setOfficerStats} />
         </div>
-        <div style={{ display: tab === 'staff' ? 'block' : 'none' }}>
-          <StaffPanel onStats={setStaffStats} />
+        <div style={{ display: tab === 'groups' ? 'block' : 'none' }}>
+          <OfficerGroupsPanel onStats={setGroupStats} />
         </div>
       </div>
     </div>

@@ -300,7 +300,7 @@ export default function AdminReports() {
   };
 
   const exportAttendanceCSV = (data) => {
-    const rows = [['Scholar', 'Scholar ID', 'Group', 'Assigned Staff', 'Duty', 'Date', 'Location', 'Status', 'Method', 'Marked At']];
+    const rows = [['Scholar', 'Scholar ID', 'Group', 'Assigned Officer', 'Duty', 'Date', 'Location', 'Status', 'Method', 'Marked At']];
     data.forEach(a =>
       rows.push([
         a.scholar || '—',
@@ -322,8 +322,8 @@ export default function AdminReports() {
       {
         log_only: true,
         module: 'Attendance Report',
-        report_resource: 'Staff Attendance',
-        spreadsheet_title: 'Staff Attendance Export',
+        report_resource: 'Officer Attendance',
+        spreadsheet_title: 'Officer Attendance Export',
         details: `Exported ${data.length} attendance records`,
       },
       authHeaders()

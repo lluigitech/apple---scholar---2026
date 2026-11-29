@@ -18,7 +18,7 @@ router.get('/pdf', allowReportExport, exportController.exportPDF);
 // body: { type, scholar_id, date_from, date_to, spreadsheet_title }
 router.post('/google-sheets', verifyToken, (req, res, next) => {
   const logOnly = req.body?.log_only === true || req.body?.log_only === 'true';
-  const roles = logOnly ? ['admin', 'staff', 'officer'] : ['admin'];
+  const roles = logOnly ? ['admin', 'officer'] : ['admin'];
   return requireRole(roles, logOnly ? undefined : { action: 'DOWNLOAD_REPORT', resourceType: 'scholar_report' })(req, res, next);
 }, exportController.exportGoogleSheets);
 

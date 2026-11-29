@@ -22,8 +22,8 @@ const MUTED = '#8A7A68';
 const ERROR_BG = '#FBEAEA';
 const ERROR_TEXT = '#8E2631';
 
-const ROLE_HOME = { admin: '/admin', staff: '/staff', officer: '/officer' };
-const ROLE_LABEL = { admin: 'Administrator', staff: 'Staff', officer: 'Officer' };
+const ROLE_HOME = { admin: '/admin', officer: '/officer' };
+const ROLE_LABEL = { admin: 'Administrator', officer: 'Officer' };
 
 const display = { fontFamily: "'Playfair Display', Georgia, serif" };
 const sans = { fontFamily: "'Inter', 'Segoe UI', sans-serif" };

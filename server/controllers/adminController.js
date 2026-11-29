@@ -338,7 +338,6 @@ exports.updatePrivacyRequest = async (req, res) => {
 const prefixMap = {
     scholar: 'SCH',
     officer: 'OFF',
-    staff:   'STF',
     admin:   'ADM',
 };
 
@@ -368,14 +367,12 @@ const generateId = (role, cb) => {
 
 const generateScholarId = (cb) => generateId('scholar', cb);
 const generateOfficerId = (cb) => generateId('officer', cb);
-const generateStaffId   = (cb) => generateId('staff', cb);
 const generateAdminId   = (cb) => generateId('admin', cb);
 
 const getIdGenerator = (role) => {
     switch (role) {
         case 'scholar': return generateScholarId;
         case 'officer': return generateOfficerId;
-        case 'staff':   return generateStaffId;
         case 'admin':   return generateAdminId;
         default:        return generateScholarId;
     }
@@ -455,7 +452,7 @@ exports.archiveUser = async (req, res) => {
         }
 
         const user = users[0];
-        if (!['admin', 'scholar', 'staff', 'officer'].includes(user.role)) {
+        if (!['admin', 'scholar', 'officer'].includes(user.role)) {
             await connection.rollback();
             return res.status(400).json({ error: 'This account role cannot be archived.' });
         }
@@ -653,7 +650,7 @@ exports.createUser = async (req, res) => {
     if (!full_name || !email || !password || !role)
         return res.status(400).json({ error: 'Missing required fields' });
 
-    const validRoles = ['scholar', 'officer', 'staff', 'admin'];
+    const validRoles = ['scholar', 'officer', 'admin'];
     if (!validRoles.includes(role))
         return res.status(400).json({ error: 'Invalid role' });
 
@@ -682,7 +679,7 @@ exports.createUser = async (req, res) => {
                     const responseKey =
                         role === 'scholar' ? 'scholarId' :
                         role === 'officer' ? 'officerId' :
-                        role === 'staff'   ? 'staffId'   : 'adminId';
+                        'adminId';
 
                     sendWelcomeEmail(
                         { full_name, email, generatedId },
@@ -717,6 +714,10 @@ exports.createUser = async (req, res) => {
 exports.updateUser = async (req, res) => {
     const { id } = req.params;
     const { full_name, email, role, year_level, status, password } = req.body;
+
+    if (!['scholar', 'officer', 'admin'].includes(role)) {
+        return res.status(400).json({ error: 'Invalid role' });
+    }
 
     try {
         const finalYearLevel = (role === 'scholar' || role === 'officer') ? (year_level || null) : null;
@@ -754,7 +755,7 @@ exports.updateUser = async (req, res) => {
 exports.assignUserRole = (req, res) => {
     const { id }    = req.params;
     const { newRole } = req.body;
-    const validRoles  = ['scholar', 'officer', 'staff', 'admin'];
+    const validRoles  = ['scholar', 'officer', 'admin'];
 
     if (!newRole || !validRoles.includes(newRole))
         return res.status(400).json({ error: 'Invalid or missing role' });
@@ -799,7 +800,7 @@ exports.deleteUser = async (req, res) => {
             await connection.rollback();
             return res.status(400).json({ error: 'Scholar accounts must be archived to preserve academic records.' });
         }
-        if (!['admin', 'staff', 'officer'].includes(role)) {
+        if (!['admin', 'officer'].includes(role)) {
             await connection.rollback();
             return res.status(400).json({ error: 'This account cannot be permanently deleted.' });
         }
@@ -854,13 +855,12 @@ exports.deleteUser = async (req, res) => {
 
         if (role === 'admin') {
             await connection.query('DELETE FROM admin_preferences WHERE user_id = ?', [userId]);
-        } else if (role === 'staff') {
-            await connection.query('DELETE FROM staff_notification_preferences_v2 WHERE staff_id = ?', [userId]);
-            await connection.query('DELETE FROM staff_attendance WHERE staff_id = ?', [userId]);
         } else if (role === 'officer') {
             await connection.query('DELETE FROM officer_notification_preferences WHERE officer_id = ?', [userId]);
             await connection.query('DELETE FROM officer_year_level_assignments WHERE officer_id = ?', [userId]);
             await connection.query('DELETE FROM officer_attendance WHERE officer_id = ?', [userId]);
+            await connection.query('DELETE FROM staff_notification_preferences_v2 WHERE staff_id = ?', [userId]);
+            await connection.query('DELETE FROM staff_attendance WHERE staff_id = ?', [userId]);
         }
 
         const [deleteResult] = await connection.query('DELETE FROM users WHERE id = ?', [userId]);
@@ -1475,9 +1475,10 @@ exports.getAnnouncements = (req, res) => {
         if (err) return res.status(500).json({ error: 'Error fetching announcements' });
         const parsed = data.map(row => ({
             ...row,
-            target_roles: typeof row.target_roles === 'string' ? JSON.parse(row.target_roles || '[]') : (row.target_roles || []),
+            target_roles: (typeof row.target_roles === 'string' ? JSON.parse(row.target_roles || '[]') : (row.target_roles || []))
+                .map(role => String(role).trim().toLowerCase() === 'staff' ? 'officer' : role),
             target_levels: typeof row.target_levels === 'string' ? JSON.parse(row.target_levels || '[]') : (row.target_levels || []),
-            created_by_role: String(row.created_by_role || '').trim().toLowerCase(),
+            created_by_role: String(row.created_by_role || '').trim().toLowerCase() === 'staff' ? 'officer' : String(row.created_by_role || '').trim().toLowerCase(),
             created_by_name: row.created_by_name || (row.created_by ? 'Unknown' : 'System'),
         }));
         res.json(parsed);
@@ -1489,8 +1490,8 @@ exports.createAnnouncement = (req, res) => {
     if (!title || !content) return res.status(400).json({ error: 'Title and content are required' });
 
     const roles = Array.isArray(target_roles) && target_roles.length
-        ? target_roles.filter(r => ['scholar', 'staff', 'officer'].includes(r))
-        : ['scholar', 'staff', 'officer'];
+        ? target_roles.filter(r => ['scholar', 'officer'].includes(r))
+        : ['scholar', 'officer'];
 
     const levels = Array.isArray(target_levels) ? target_levels : [];
     const creatorId = req.user?.id || null;
@@ -1864,8 +1865,8 @@ exports.updateOfficerAssignments = async (req, res) => {
     }
 };
 
-exports.getStaffAssignments = (req, res) => {
-    const staffSql = `
+exports.getOfficerGroupAssignments = (req, res) => {
+    const officerSql = `
         SELECT
             u.id,
             u.full_name,
@@ -1876,20 +1877,20 @@ exports.getStaffAssignments = (req, res) => {
             (SELECT COUNT(*) FROM scholar_group_members m WHERE m.group_id = g.id) AS member_count
         FROM users u
         LEFT JOIN scholar_groups g ON g.assigned_staff_id = u.id
-        WHERE u.role = 'staff'
+        WHERE u.role = 'officer'
         ORDER BY u.full_name, g.group_name
     `;
 
-    db.query(staffSql, (err, rows) => {
+    db.query(officerSql, (err, rows) => {
         if (err) {
-            console.error('getStaffAssignments failed:', err);
-            return res.status(500).json({ error: 'Failed to load staff assignments' });
+            console.error('getOfficerGroupAssignments failed:', err);
+            return res.status(500).json({ error: 'Failed to load officer group assignments' });
         }
 
-        const staffMap = new Map();
+        const officerMap = new Map();
         rows.forEach((row) => {
-            if (!staffMap.has(row.id)) {
-                staffMap.set(row.id, {
+            if (!officerMap.has(row.id)) {
+                officerMap.set(row.id, {
                     id: row.id,
                     full_name: row.full_name,
                     email: row.email,
@@ -1898,7 +1899,7 @@ exports.getStaffAssignments = (req, res) => {
             }
 
             if (row.group_id) {
-                staffMap.get(row.id).assigned_groups.push({
+                officerMap.get(row.id).assigned_groups.push({
                     id: row.group_id,
                     group_name: row.group_name,
                     description: row.description,
@@ -1918,12 +1919,12 @@ exports.getStaffAssignments = (req, res) => {
             ORDER BY group_name
         `, (groupErr, groups) => {
             if (groupErr) {
-                console.error('getStaffAssignments groups failed:', groupErr);
+            console.error('getOfficerGroupAssignments groups failed:', groupErr);
                 return res.status(500).json({ error: 'Failed to load scholar groups' });
             }
 
             res.json({
-                staff: Array.from(staffMap.values()),
+            officers: Array.from(officerMap.values()),
                 groups: groups.map((group) => ({
                     ...group,
                     member_count: Number(group.member_count || 0),
@@ -1933,35 +1934,35 @@ exports.getStaffAssignments = (req, res) => {
     });
 };
 
-exports.updateStaffAssignments = (req, res) => {
-    const staffId = Number(req.params.id);
+exports.updateOfficerGroupAssignments = (req, res) => {
+    const officerId = Number(req.params.id);
     const groupIds = Array.isArray(req.body?.group_ids) ? [...new Set(req.body.group_ids.map(Number).filter(Boolean))] : [];
-    if (!staffId) return res.status(400).json({ error: 'Invalid staff id' });
-    db.query("SELECT id FROM users WHERE id = ? AND role = 'staff'", [staffId], (staffErr, staffRows) => {
-        if (staffErr) return res.status(500).json({ error: 'Failed to resolve staff account' });
-        if (!staffRows.length) return res.status(404).json({ error: 'Staff account not found' });
-        db.query('UPDATE scholar_groups SET assigned_staff_id = NULL WHERE assigned_staff_id = ?', [staffId], (clearErr) => {
-            if (clearErr) return res.status(500).json({ error: 'Failed to clear staff assignments' });
-            if (!groupIds.length) return res.json({ message: 'Staff assignments updated', group_ids: [] });
-            db.query('UPDATE scholar_groups SET assigned_staff_id = ? WHERE id IN (?)', [staffId, groupIds], async (assignErr) => {
-                if (assignErr) return res.status(500).json({ error: 'Failed to assign staff groups' });
-                await logAuditEvent({ req, action: 'edit', module: 'Staff Assignments', details: `Assigned groups to staff ${staffId}: ${groupIds.join(', ')}`, result: 'success' });
-                res.json({ message: 'Staff assignments updated', group_ids: groupIds });
+    if (!officerId) return res.status(400).json({ error: 'Invalid officer id' });
+    db.query("SELECT id FROM users WHERE id = ? AND role = 'officer'", [officerId], (officerErr, officerRows) => {
+        if (officerErr) return res.status(500).json({ error: 'Failed to resolve officer account' });
+        if (!officerRows.length) return res.status(404).json({ error: 'Officer account not found' });
+        db.query('UPDATE scholar_groups SET assigned_staff_id = NULL WHERE assigned_staff_id = ?', [officerId], (clearErr) => {
+            if (clearErr) return res.status(500).json({ error: 'Failed to clear officer group assignments' });
+            if (!groupIds.length) return res.json({ message: 'Officer group assignments updated', group_ids: [] });
+            db.query('UPDATE scholar_groups SET assigned_staff_id = ? WHERE id IN (?)', [officerId, groupIds], async (assignErr) => {
+                if (assignErr) return res.status(500).json({ error: 'Failed to assign officer groups' });
+                await logAuditEvent({ req, action: 'edit', module: 'Officer Group Assignments', details: `Assigned groups to officer ${officerId}: ${groupIds.join(', ')}`, result: 'success' });
+                res.json({ message: 'Officer group assignments updated', group_ids: groupIds });
             });
         });
     });
 };
 
-exports.deleteStaffAssignments = (req, res) => {
-    const staffId = Number(req.params.id);
-    if (!staffId) return res.status(400).json({ error: 'Invalid staff id' });
-    db.query("SELECT id FROM users WHERE id = ? AND role = 'staff'", [staffId], (staffErr, staffRows) => {
-        if (staffErr) return res.status(500).json({ error: 'Failed to resolve staff account' });
-        if (!staffRows.length) return res.status(404).json({ error: 'Staff account not found' });
-        db.query('UPDATE scholar_groups SET assigned_staff_id = NULL WHERE assigned_staff_id = ?', [staffId], async (clearErr) => {
-            if (clearErr) return res.status(500).json({ error: 'Failed to delete staff assignments' });
-            await logAuditEvent({ req, action: 'delete', module: 'Staff Assignments', details: `Deleted group assignments for staff ${staffId}`, result: 'success' });
-            res.json({ message: 'Staff assignments deleted', group_ids: [] });
+exports.deleteOfficerGroupAssignments = (req, res) => {
+    const officerId = Number(req.params.id);
+    if (!officerId) return res.status(400).json({ error: 'Invalid officer id' });
+    db.query("SELECT id FROM users WHERE id = ? AND role = 'officer'", [officerId], (officerErr, officerRows) => {
+        if (officerErr) return res.status(500).json({ error: 'Failed to resolve officer account' });
+        if (!officerRows.length) return res.status(404).json({ error: 'Officer account not found' });
+        db.query('UPDATE scholar_groups SET assigned_staff_id = NULL WHERE assigned_staff_id = ?', [officerId], async (clearErr) => {
+            if (clearErr) return res.status(500).json({ error: 'Failed to remove officer group assignments' });
+            await logAuditEvent({ req, action: 'delete', module: 'Officer Group Assignments', details: `Deleted group assignments for officer ${officerId}`, result: 'success' });
+            res.json({ message: 'Officer group assignments removed', group_ids: [] });
         });
     });
 };

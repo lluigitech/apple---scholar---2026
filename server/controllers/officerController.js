@@ -179,7 +179,11 @@ exports.getAnnouncements = (req, res) => {
                u.full_name AS created_by_name
         FROM announcements a
         LEFT JOIN users u ON u.id = a.created_by
-        WHERE a.is_active = 1 AND (JSON_CONTAINS(a.target_roles, '"officer"') OR a.created_by_role = 'officer')
+        WHERE a.is_active = 1 AND (
+            JSON_CONTAINS(a.target_roles, '"officer"')
+            OR JSON_CONTAINS(a.target_roles, '"staff"')
+            OR a.created_by_role IN ('officer', 'staff')
+        )
         ORDER BY a.created_at DESC
     `;
 
@@ -191,9 +195,12 @@ exports.getAnnouncements = (req, res) => {
 
         const parsed = results.map(row => ({
             ...row,
-            target_roles: typeof row.target_roles === 'string' ? JSON.parse(row.target_roles || '[]') : (row.target_roles || []),
+            target_roles: (typeof row.target_roles === 'string' ? JSON.parse(row.target_roles || '[]') : (row.target_roles || []))
+                .map(role => role === 'staff' ? 'officer' : role),
             target_levels: typeof row.target_levels === 'string' ? JSON.parse(row.target_levels || '[]') : (row.target_levels || []),
-            created_by_role: String(row.created_by_role || '').trim().toLowerCase(),
+            created_by_role: String(row.created_by_role || '').trim().toLowerCase() === 'staff'
+                ? 'officer'
+                : String(row.created_by_role || '').trim().toLowerCase(),
             created_by_name: row.created_by_name || (row.created_by ? 'Unknown' : 'System'),
         }));
 
@@ -242,9 +249,9 @@ exports.createAnnouncement = (req, res) => {
         return res.status(400).json({ message: 'title, content, and created_by are required.' });
     }
 
-    const roles = target_roles.filter(r => ['scholar', 'staff'].includes(r));
+    const roles = target_roles.filter(r => ['scholar', 'officer'].includes(r));
     if (!roles.length) {
-        return res.status(400).json({ message: 'Select at least one audience (Scholar or Staff).' });
+        return res.status(400).json({ message: 'Select at least one audience (Scholar or Officer).' });
     }
 
     const levels = roles.includes('scholar') ? target_levels : [];

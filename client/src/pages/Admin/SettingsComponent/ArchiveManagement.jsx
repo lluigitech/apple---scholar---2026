@@ -28,7 +28,7 @@ const pick = (obj, keys) => {
     return null;
 };
 const isArchivedUser = (u) => {
-    if (!['admin', 'scholar', 'staff', 'officer'].includes(String(u.role || '').toLowerCase())) return false;
+    if (!['admin', 'scholar', 'officer'].includes(String(u.role || '').toLowerCase())) return false;
     if (u.is_archived === true || u.is_archived === 1 || u.archived === true || u.archived === 1) return true;
     return ['archived'].includes(String(u.status || u.lifecycle_status || '').toLowerCase());
 };
@@ -706,7 +706,7 @@ export default function ArchiveManagement() {
                     {tab === 'users' && (<>
                         <div style={{ padding: '20px 22px 16px' }}>
                             <h2 style={{ ...display, fontSize: '1.25rem', fontWeight: 700, color: INK }}>Archived Users</h2>
-                            <p style={{ ...body, fontSize: '0.84rem', color: MUTED, marginTop: 2 }}>Archived accounts for administrators, officers, staff, and scholars.</p>
+                            <p style={{ ...body, fontSize: '0.84rem', color: MUTED, marginTop: 2 }}>Archived accounts for administrators, officers, and scholars.</p>
                         </div>
                         <div className="flex flex-wrap items-end gap-3" style={toolbarBand}>
                             <FilterField label="Search" style={{ flex: '1 1 240px', minWidth: 200 }}>
@@ -722,7 +722,6 @@ export default function ArchiveManagement() {
                                     <option value="">All Roles</option>
                                     <option value="admin">Admin</option>
                                     <option value="officer">Officer</option>
-                                    <option value="staff">Staff</option>
                                     <option value="scholar">Scholar</option>
                                 </select>
                             </FilterField>

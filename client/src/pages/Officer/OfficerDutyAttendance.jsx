@@ -205,7 +205,7 @@ const MetaCell = ({ label, value }) => (
   </div>
 );
 
-const StaffDutyAttendance = () => {
+const OfficerDutyAttendance = () => {
   const [duties, setDuties] = useState([]);
   const [recentCompleted, setRecentCompleted] = useState([]);
   const [attendanceRecords, setAttendanceRecords] = useState([]);
@@ -669,11 +669,11 @@ const StaffDutyAttendance = () => {
     <div className="da-hub" style={{ background: BG, ...body }}>
       <div className="da-inner">
 
-        {/* ── Standard Staff page header ── */}
+        {/* ── Officer duty attendance header ── */}
         <div className="mb-5">
           <div className="staff-page-header-card flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 min-w-0" style={{ ...cardWrap, padding: 'clamp(14px, 3vw, 20px)' }}>
             <div className="min-w-0">
-              <p className="staff-page-eyebrow">STAFF PORTAL</p>
+              <p className="staff-page-eyebrow">OFFICER PORTAL</p>
               <h1 className="staff-page-title">Duty Attendance</h1>
               <p className="staff-page-description">
                 Record and monitor scholar attendance for assigned duties.
@@ -1415,4 +1415,4 @@ const StaffDutyAttendance = () => {
   );
 };
 
-export default StaffDutyAttendance;
+export default OfficerDutyAttendance;

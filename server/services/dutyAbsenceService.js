@@ -27,8 +27,8 @@ const notifyDutyAbsences = async (connection, sweepStartedAt) => {
                creatorPreferences.settings_json AS creator_preferences,
                scholar.scholar_id, scholar.full_name AS scholar_name, scholar.email AS scholar_email,
                da.is_makeup,
-               staff.id AS staff_id, staff.full_name AS staff_name, staff.email AS staff_email,
-               staffPreferences.duty_attendance AS staff_duty_attendance
+               officer.id AS officer_id, officer.full_name AS officer_name, officer.email AS officer_email,
+               staffPreferences.duty_attendance AS officer_duty_attendance
         FROM duty_attendance da
         JOIN duties d ON d.id = da.duty_id
         JOIN scholar_group_members gm ON gm.scholar_id = da.scholar_id
@@ -38,9 +38,9 @@ const notifyDutyAbsences = async (connection, sweepStartedAt) => {
             AND scholar.role = 'scholar' AND scholar.status = 'active'
         LEFT JOIN users creator ON creator.id = d.created_by AND creator.status = 'active'
         LEFT JOIN admin_preferences creatorPreferences ON creatorPreferences.user_id = creator.id
-        LEFT JOIN users staff ON staff.id = g.assigned_staff_id
-            AND LOWER(staff.role) = 'staff' AND staff.status = 'active'
-        LEFT JOIN staff_notification_preferences_v2 staffPreferences ON staffPreferences.staff_id = staff.id
+        LEFT JOIN users officer ON officer.id = g.assigned_staff_id
+            AND LOWER(officer.role) = 'officer' AND officer.status = 'active'
+        LEFT JOIN staff_notification_preferences_v2 staffPreferences ON staffPreferences.staff_id = officer.id
         WHERE da.status = 'absent' AND da.method = 'system'
           AND da.marked_at >= ?
           AND LOWER(COALESCE(d.status, '')) <> 'cancelled'
@@ -107,12 +107,12 @@ const notifyDutyAbsences = async (connection, sweepStartedAt) => {
             }
         }
 
-        if (row.staff_email && row.staff_duty_attendance !== 0) {
+        if (row.officer_email && row.officer_duty_attendance !== 0) {
             addRecipient({
-                id: row.staff_id,
-                email: row.staff_email,
-                full_name: row.staff_name,
-            }, scholar, 'staff');
+                id: row.officer_id,
+                email: row.officer_email,
+                full_name: row.officer_name,
+            }, scholar, 'officer');
         }
         dutyGroups.set(row.duty_id, group);
     }

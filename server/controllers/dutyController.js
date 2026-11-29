@@ -40,40 +40,84 @@ exports.createDuty = (req, res) => {
     if (!Array.isArray(group_ids) || group_ids.length === 0)
         return res.status(400).json({ error: 'Select at least one group.' });
 
-    const qrToken = crypto.randomBytes(24).toString('hex');
+    const groupIds = [...new Set(group_ids.map(Number))];
+    if (groupIds.some((groupId) => !Number.isInteger(groupId) || groupId <= 0)) {
+        return res.status(400).json({ error: 'Select valid scholar groups.' });
+    }
 
-    const sql = `
-        INSERT INTO duties
-            (title, description, location, duty_date, time_start, time_end,
-             status, qr_token, created_by)
-        VALUES (?, ?, ?, ?, ?, ?, 'upcoming', ?, ?)
-    `;
-    db.query(sql, [
-        title, description || null, location || null,
-        duty_date, time_start || null, time_end || null,
-        qrToken, createdBy
-    ], (err, result) => {
-        if (err) {
-            console.error('Error creating duty:', err);
-            return res.status(500).json({ error: 'Error creating duty' });
-        }
-
-        const dutyId = result.insertId;
-        const groupValues = group_ids.map(gid => [dutyId, gid, createdBy]);
-        const groupSql = `INSERT IGNORE INTO duty_group_assignments (duty_id, group_id, assigned_by) VALUES ?`;
-
-        db.query(groupSql, [groupValues], (err2) => {
-            if (err2) {
-                console.error('Error assigning duty to groups:', err2);
-                return res.status(500).json({ error: 'Duty created but failed to assign groups' });
+    const createForGroups = () => {
+        const qrToken = crypto.randomBytes(24).toString('hex');
+        const sql = `
+            INSERT INTO duties
+                (title, description, location, duty_date, time_start, time_end,
+                 status, qr_token, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, 'upcoming', ?, ?)
+        `;
+        db.query(sql, [
+            title, description || null, location || null,
+            duty_date, time_start || null, time_end || null,
+            qrToken, createdBy
+        ], (err, result) => {
+            if (err) {
+                console.error('Error creating duty:', err);
+                return res.status(500).json({ error: 'Error creating duty' });
             }
-            res.status(201).json({
-                message: 'Duty created and assigned to group(s)',
-                id: dutyId,
-                qr_token: qrToken
-            });
+
+            const dutyId = result.insertId;
+            const groupValues = groupIds.map((groupId) => [dutyId, groupId, createdBy]);
+            db.query(
+                'INSERT IGNORE INTO duty_group_assignments (duty_id, group_id, assigned_by) VALUES ?',
+                [groupValues],
+                (assignmentError) => {
+                    if (assignmentError) {
+                        console.error('Error assigning duty to groups:', assignmentError);
+                        return res.status(500).json({ error: 'Duty created but failed to assign groups' });
+                    }
+                    res.status(201).json({
+                        message: 'Duty created and assigned to group(s)',
+                        id: dutyId,
+                        qr_token: qrToken
+                    });
+                }
+            );
         });
-    });
+    };
+
+    if (req.user?.role === 'officer') {
+        return db.query(
+            'SELECT id FROM scholar_groups WHERE id IN (?) AND assigned_staff_id = ?',
+            [groupIds, createdBy],
+            (scopeError, groups) => {
+                if (scopeError) return res.status(500).json({ error: 'Unable to verify assigned groups.' });
+                if (groups.length !== groupIds.length) {
+                    return res.status(403).json({ error: 'You can only create duties for your assigned groups.' });
+                }
+                createForGroups();
+            }
+        );
+    }
+
+    return createForGroups();
+};
+
+exports.ensureOfficerDutyScope = (req, res, next) => {
+    if (req.user?.role !== 'officer') return next();
+    const dutyId = req.params.duty_id || req.params.id || req.body?.duty_id;
+    if (!dutyId) return res.status(400).json({ error: 'A duty ID is required.' });
+
+    db.query(
+        `SELECT 1
+         FROM duty_group_assignments assignments
+        JOIN scholar_groups scoped_groups ON scoped_groups.id = assignments.group_id
+        WHERE assignments.duty_id = ? AND scoped_groups.assigned_staff_id = ?
+         LIMIT 1`,
+        [dutyId, req.user.id],
+        (err, rows) => {
+            if (err) return res.status(500).json({ error: 'Unable to verify duty assignment.' });
+            if (!rows.length) return res.status(403).json({ error: 'This duty is not assigned to your groups.' });
+            return next();
+        }
+    );
 };
 
 // ─── ASSIGN EXISTING DUTY TO ADDITIONAL GROUP(S) ──────────────
@@ -365,8 +409,8 @@ exports.getDutyById = exports.getDutyDetails;
 // NOTE: na-merge na ito galing sa staffController.js version -- nag-pa-parse na
 // din ng target_audience JSON column.
 exports.getAllDuties = (req, res) => {
-    const isStaff = ['staff', 'Staff'].includes(req.user?.role);
-    const sql = isStaff
+    const isOfficer = req.user?.role === 'officer';
+    const sql = isOfficer
         ? `
             SELECT DISTINCT d.*
             FROM duties d
@@ -376,7 +420,7 @@ exports.getAllDuties = (req, res) => {
             ORDER BY d.duty_date DESC
         `
         : "SELECT * FROM duties ORDER BY duty_date DESC";
-    const values = isStaff ? [req.user.id] : [];
+    const values = isOfficer ? [req.user.id] : [];
     db.query(sql, values, (err, data) => {
         if (err) return res.status(500).json({ error: 'Error fetching duties' });
         const parsed = data.map(d => ({

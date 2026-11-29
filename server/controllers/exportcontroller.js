@@ -157,7 +157,7 @@ const buildExcel = async (kind, data) => {
           { header: 'Schedule', key: 'schedule', width: 24 },
           { header: 'Status', key: 'status', width: 14 },
           { header: 'Hours', key: 'hours', width: 10 },
-          { header: 'Assigned Staff', key: 'assigned_staff', width: 24 },
+          { header: 'Assigned Officer', key: 'assigned_staff', width: 24 },
         ]
       : kind === 'donor_compliance'
         ? [
@@ -182,7 +182,7 @@ const buildExcel = async (kind, data) => {
             { header: 'Monthly Letters', key: 'monthly_letters_submitted', width: 18 },
             { header: 'Overall GWA', key: 'gpa', width: 12 },
             { header: 'Duty Schedule', key: 'duty_schedule', width: 34 },
-            { header: 'Assigned Staff', key: 'assigned_staff', width: 24 },
+            { header: 'Assigned Officer', key: 'assigned_staff', width: 24 },
             { header: 'Duty Present', key: 'duty_present', width: 14 },
             { header: 'Duty Absent', key: 'duty_absent', width: 14 },
           ];
@@ -309,10 +309,10 @@ const buildPDF = (kind, data, res) => {
     const title = kind === 'donor_duty' ? 'Donor Duty Attendance Report' : kind === 'donor_compliance' ? 'Donor Compliance Report' : 'Donor Overall Report — Duties and Compliance';
     drawHeader(title, `Generated: ${date}`);
     const headers = kind === 'donor_duty'
-      ? ['Scholar', 'Yr', 'Duty', 'Date', 'Schedule', 'Status', 'Hours', 'Assigned Staff']
+      ? ['Scholar', 'Yr', 'Duty', 'Date', 'Schedule', 'Status', 'Hours', 'Assigned Officer']
       : kind === 'donor_compliance'
         ? ['Scholar', 'Yr', 'Requirement', 'Submitted At', 'Status', 'Reviewer Comment']
-        : ['Scholar', 'Yr', 'GWA', 'COR', 'Grades', 'Monthly Letters', 'Duty Hrs', 'Activities', 'Duty Present', 'Duty Absent', 'Duty Schedule', 'Assigned Staff'];
+        : ['Scholar', 'Yr', 'GWA', 'COR', 'Grades', 'Monthly Letters', 'Duty Hrs', 'Activities', 'Duty Present', 'Duty Absent', 'Duty Schedule', 'Assigned Officer'];
     const rows = data.map(r => kind === 'donor_duty'
       ? { scholar: r.scholar, year_level: formatYearLevelLabel(r.year_level), duty: r.duty ?? '—', date: r.date ? new Date(r.date).toLocaleDateString('en-PH') : '—', schedule: r.schedule ?? '—', status: r.status ?? '—', hours: r.hours ?? 0, assigned_staff: r.assigned_staff ?? 'Unassigned' }
       : kind === 'donor_compliance'

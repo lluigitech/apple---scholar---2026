@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import OfficerNotifications from '../../components/Officer/OfficerNotifications';
+import OfficerOperationsOverview from './OfficerOperationsOverview';
 import { API_BASE } from '../../components/Officer/Reports/ReportsHelpers';
 import {
   Users, Clock, CheckCircle, XCircle, TrendingUp,
@@ -585,6 +586,8 @@ const OfficerDashboard = () => {
           <ComplianceSeal loading={loading} error={taskComplianceError} tasks={taskCompliance} />
           <UpcomingDeadlines loading={loading} deadlines={deadlines} onNavigate={path => navigate(path)} />
         </div>
+
+        <OfficerOperationsOverview />
 
         {/* ── 4. Recent Announcements: three cards across ── */}
         <RecentAnnouncements

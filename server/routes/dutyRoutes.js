@@ -4,12 +4,12 @@ const dutyController = require('../controllers/dutyController');
 const { verifyToken, requireRole } = require('../middleware/authMiddleware');
 const { logPrivacyAccess } = require('../middleware/privacyAccess');
 
-const dutyReaders = [verifyToken, requireRole(['admin', 'staff'])];
-const dutyManagers = [verifyToken, requireRole(['admin'])];
+const dutyReaders = [verifyToken, requireRole(['admin', 'officer'])];
+const dutyManagers = [verifyToken, requireRole(['admin', 'officer'])];
 const authenticatedUsers = [verifyToken];
 const attendanceAccess = (getScholarId, action) => [verifyToken, async (req, res, next) => {
 	const scholarId = getScholarId(req);
-	const isManager = ['admin', 'staff'].includes(req.user?.role);
+	const isManager = req.user?.role === 'admin';
 	const isOwner = req.user?.role === 'scholar' && req.user.scholar_id === scholarId;
 	try {
 		await logPrivacyAccess(req, {
@@ -48,25 +48,25 @@ router.get('/scholar/:year_level', dutyReaders, dutyController.getDutiesForSchol
 // ─── GET SCHOLARS FOR A SPECIFIC DUTY (group-based na) ────────
 // NOTE: superseded na ito ng GET /api/staff/duties/:duty_id/scholars (staffController.js),
 // na naka-base na sa group membership. Iniwan lang dito para hindi masira ang lumang tawag.
-router.get('/:id/scholars', dutyReaders, dutyController.getScholarsForDutyLegacy);
+router.get('/:id/scholars', dutyReaders, dutyController.ensureOfficerDutyScope, dutyController.getScholarsForDutyLegacy);
 
 // ─── GET SINGLE DUTY WITH ATTENDANCE ─────────────────────────
-router.get('/:id', dutyReaders, dutyController.getDutyById);
+router.get('/:id', dutyReaders, dutyController.ensureOfficerDutyScope, dutyController.getDutyById);
 
 // ─── UPDATE DUTY ──────────────────────────────────────────────
-router.put('/:id', dutyManagers, dutyController.updateDuty);
+router.put('/:id', dutyManagers, dutyController.ensureOfficerDutyScope, dutyController.updateDuty);
 
 // ─── DELETE DUTY ──────────────────────────────────────────────
-router.delete('/:id', dutyManagers, dutyController.deleteDuty);
+router.delete('/:id', dutyManagers, dutyController.ensureOfficerDutyScope, dutyController.deleteDuty);
 
 // ─── MARK SINGLE ATTENDANCE (QR) ─────────────────────────────
-router.post('/:id/attendance', allowOwnAttendanceMark, dutyController.markAttendance);
+router.post('/:id/attendance', allowOwnAttendanceMark, dutyController.ensureOfficerDutyScope, dutyController.markAttendance);
 
 // ─── BULK SAVE ATTENDANCE (Manual Entry) ─────────────────────
 // NOTE: superseded ng POST /api/staff/duties/:duty_id/attendance/bulk (staffController.js).
-router.post('/:id/attendance/bulk', dutyManagers, dutyController.bulkSaveAttendance);
+router.post('/:id/attendance/bulk', dutyManagers, dutyController.ensureOfficerDutyScope, dutyController.bulkSaveAttendance);
 
 // ─── GET ATTENDANCE SUMMARY FOR A DUTY ───────────────────────
-router.get('/:id/attendance/summary', dutyReaders, dutyController.getAttendanceSummary);
+router.get('/:id/attendance/summary', dutyReaders, dutyController.ensureOfficerDutyScope, dutyController.getAttendanceSummary);
 
 module.exports = router;

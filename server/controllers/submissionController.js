@@ -1110,15 +1110,6 @@ exports.getAllSubmissions = (req, res) => {
     const conditions = [];
     const values = [];
     if (req.user.role === 'officer') conditions.push("s.submission_type = 'letter'");
-    if (req.user.role === 'staff') {
-        conditions.push(`EXISTS (
-            SELECT 1 FROM scholar_group_members scoped_members
-            JOIN scholar_groups scoped_groups ON scoped_groups.id = scoped_members.group_id
-            WHERE scoped_members.scholar_id = s.scholar_id
-              AND scoped_groups.assigned_staff_id = ?
-        )`);
-        values.push(req.user.id);
-    }
     applyOfficerYearLevelFilter(req, conditions, values, 'u.year_level').then(() => {
         const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
         const sql = `
@@ -2007,15 +1998,6 @@ exports.getAllGrades = (req, res) => {
     const values = [];
     if (req.user.role === 'admin') {
         conditions.push('g.finalized_at IS NOT NULL');
-    }
-    if (req.user.role === 'staff') {
-        conditions.push(`EXISTS (
-            SELECT 1 FROM scholar_group_members scoped_members
-            JOIN scholar_groups scoped_groups ON scoped_groups.id = scoped_members.group_id
-            WHERE scoped_members.scholar_id = g.scholar_id
-              AND scoped_groups.assigned_staff_id = ?
-        )`);
-        values.push(req.user.id);
     }
     applyOfficerYearLevelFilter(req, conditions, values, 'u.year_level').then(() => {
         const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';

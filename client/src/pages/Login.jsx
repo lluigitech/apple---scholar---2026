@@ -74,7 +74,6 @@ const Login = () => {
 
                 const rolesMapping = {
                     admin: '/admin',
-                    staff: '/staff',
                     scholar: '/scholar',
                     officer: '/officer',
                 };

@@ -24,9 +24,9 @@ router.get   ('/archive/scholars',   requireRole(['admin'], { action: 'VIEW_SCHO
 router.get   ('/archive/users',      requireRole(['admin'], { action: 'VIEW_SCHOLAR', resourceType: 'user_archive' }), admin.getArchivedUsers);
 router.get   ('/officer-assignments', admin.getOfficerAssignments);
 router.put   ('/officer-assignments/:id', admin.updateOfficerAssignments);
-router.get   ('/staff-assignments', admin.getStaffAssignments);
-router.put   ('/staff-assignments/:id', admin.updateStaffAssignments);
-router.delete('/staff-assignments/:id', admin.deleteStaffAssignments);
+router.get   ('/officer-group-assignments', admin.getOfficerGroupAssignments);
+router.put   ('/officer-group-assignments/:id', admin.updateOfficerGroupAssignments);
+router.delete('/officer-group-assignments/:id', admin.deleteOfficerGroupAssignments);
 router.get   ('/scholar-groups', staff.getGroups);
 router.post  ('/scholar-groups', staff.createGroup);
 router.post  ('/scholar-groups/balance', staff.balanceScholarGroups);

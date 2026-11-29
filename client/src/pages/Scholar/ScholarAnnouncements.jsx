@@ -42,14 +42,12 @@ const PRIORITY_CONFIG = {
 const SOURCE_CONFIG = {
     admin:   { label: 'Admin'   },
     officer: { label: 'Officer' },
-    staff:   { label: 'Staff'   },
 };
 
 const SOURCE_TABS = [
     { key: 'all',     label: 'All Senders' },
     { key: 'admin',   label: 'Admin'       },
     { key: 'officer', label: 'Officer'     },
-    { key: 'staff',   label: 'Staff'       },
 ];
 
 function PriorityIcon({ priority, size = 12 }) {
@@ -227,7 +225,7 @@ const ScholarAnnouncements = () => {
                         <p style={{ ...body, fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.08em', color: BRONZE }}>SCHOLAR PORTAL</p>
                         <h1 style={{ ...display, fontSize: '1.7rem', fontWeight: 600, color: INK, marginTop: 4 }}>Announcements</h1>
                         <p style={{ ...body, fontSize: '0.84rem', color: MUTED, marginTop: 6, maxWidth: 460 }}>
-                            Updates and notices from your Officer, Staff, and the Foundation Admin.
+                            Updates and notices from your Officer and the Foundation Admin.
                         </p>
                     </div>
                     <span style={{ ...body, fontSize: '0.76rem', fontWeight: 600, color: PRIMARY, background: `${PRIMARY}12`, border: `1px solid ${BORDER}`, borderRadius: 999, padding: '7px 16px', flexShrink: 0 }}>
@@ -292,7 +290,7 @@ const ScholarAnnouncements = () => {
 
                     {/* Sender segmented control — full width */}
                     <div
-                        className="grid grid-cols-2 sm:grid-cols-4 gap-1 w-full"
+                        className="grid grid-cols-3 gap-1 w-full"
                         style={{ background: '#F1EADD', border: `1px solid ${BORDER}`, borderRadius: 14, padding: 4, marginTop: 12 }}
                     >
                         {SOURCE_TABS.map(f => {

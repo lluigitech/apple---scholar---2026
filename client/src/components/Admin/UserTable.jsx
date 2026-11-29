@@ -5,7 +5,7 @@ const UserTable = () => {
     // Mock user registry data aligned with your system's three-tier user framework
     const [usersList, setUsersList] = useState([
         { id: "USR-001", name: "Luigi B. Canlas", email: "luigi.admin@kalinga.org", role: "Administrator", status: "Active" },
-        { id: "USR-002", name: "Maria Clara Santos", email: "mc.clara@kalinga.org", role: "Staff", status: "Active" },
+        { id: "USR-002", name: "Maria Clara Santos", email: "mc.clara@kalinga.org", role: "Officer", status: "Active" },
         { id: "USR-003", name: "Juan Dela Cruz", email: "juan.delacruz@earist.edu.ph", role: "Scholar", status: "Active" },
         { id: "USR-004", name: "Serena Pascual", email: "serena.p@earist.edu.ph", role: "Scholar", status: "Flagged" }
     ]);
@@ -75,10 +75,10 @@ const UserTable = () => {
                                     <td className="p-4">
                                         <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold text-[10px] uppercase tracking-wider ${
                                             user.role === "Administrator" ? "bg-purple-50 text-purple-700" :
-                                            user.role === "Staff" ? "bg-amber-50 text-amber-700" : "bg-blue-50 text-blue-700"
+                                            user.role === "Officer" ? "bg-amber-50 text-amber-700" : "bg-blue-50 text-blue-700"
                                         }`}>
                                             {user.role === "Administrator" && <UserCog size={10} />}
-                                            {user.role === "Staff" && <ShieldCheck size={10} />}
+                                            {user.role === "Officer" && <ShieldCheck size={10} />}
                                             {user.role}
                                         </span>
                                     </td>

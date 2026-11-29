@@ -59,14 +59,12 @@ const selectCls = inputCls + ' gs-select appearance-none cursor-pointer pr-9';
 // ── Helpers ────────────────────────────────────────────────────
 const ID_HINT = {
     scholar: 'Auto-generated (SCH-YYYY-0001)',
-    staff:   'Auto-generated (STF-YYYY-0001)',
     officer: 'Auto-generated (OFF-YYYY-0001)',
     admin:   'Auto-generated (ADM-YYYY-0001)',
 };
 
 const ID_LABEL = {
     scholar: 'Scholar ID',
-    staff:   'Staff ID',
     officer: 'Officer ID',
     admin:   'Admin ID',
 };
@@ -208,7 +206,7 @@ const CreateModal = ({ onClose, onSuccess }) => {
             onSuccess({
                 full_name:  form.full_name,
                 email:      form.email,
-                account_id: res.data.generatedId || res.data.scholarId || res.data.officerId || res.data.staffId || res.data.adminId,
+                account_id: res.data.generatedId || res.data.scholarId || res.data.officerId || res.data.adminId,
                 role:       form.role,
                 year_level: form.year_level,
             });
@@ -237,7 +235,6 @@ const CreateModal = ({ onClose, onSuccess }) => {
                                 <select className={selectCls} style={inputStyle} value={form.role}
                                     onChange={e => set('role', e.target.value)}>
                                     <option value="scholar">Scholar</option>
-                                    <option value="staff">Staff</option>
                                     <option value="officer">Officer</option>
                                     <option value="admin">Administrator</option>
                                 </select>
@@ -398,7 +395,6 @@ const EditModal = ({ user, onClose, onSuccess }) => {
                             <select className={selectCls} style={inputStyle} value={form.role}
                                 onChange={e => set('role', e.target.value)}>
                                 <option value="scholar">Scholar</option>
-                                <option value="staff">Staff</option>
                                 <option value="officer">Officer</option>
                                 <option value="admin">Administrator</option>
                             </select>
@@ -445,7 +441,6 @@ const EditModal = ({ user, onClose, onSuccess }) => {
 const AccountCreatedModal = ({ account, onClose }) => {
     const roleLabel = {
         scholar: 'Scholar',
-        staff: 'Staff',
         officer: 'Officer',
         admin: 'Administrator',
     }[account.role] || 'User';
@@ -541,7 +536,6 @@ const DeleteModal = ({ user, onClose, onConfirm, loading, error }) => (
 // ── Role config ────────────────────────────────────────────────
 const ROLE_CFG = {
     admin:   { color: PRIMARY,      icon: <UserCog size={10} />,     label: 'Admin'   },
-    staff:   { color: WARNING,      icon: <ShieldCheck size={10} />, label: 'Staff'   },
     officer: { color: SUCCESS,      icon: <Briefcase size={10} />,   label: 'Officer' },
     scholar: { color: ROSE,         icon: <Users size={10} />,       label: 'Scholar' },
 };
@@ -719,12 +713,10 @@ const UserManagement = () => {
     const totalCount     = usersList.length;
     const scholarCount   = usersList.filter(u => u.role === 'scholar').length;
     const officerCount   = usersList.filter(u => u.role === 'officer').length;
-    const staffOnlyCount = usersList.filter(u => u.role === 'staff').length;
     const adminCount     = usersList.filter(u => u.role === 'admin').length;
     const roleFilterCards = [
         { id: 'all',     label: 'All Users', count: totalCount,     accent: null },
         { id: 'scholar', label: 'Scholar',   count: scholarCount,   accent: ROLE_CFG.scholar.color },
-        { id: 'staff',   label: 'Staff',     count: staffOnlyCount, accent: ROLE_CFG.staff.color },
         { id: 'officer', label: 'Officer',   count: officerCount,   accent: ROLE_CFG.officer.color },
         { id: 'admin',   label: 'Admin',     count: adminCount,     accent: ROLE_CFG.admin.color },
     ];
@@ -757,7 +749,7 @@ const UserManagement = () => {
 
                 <AdminPageHeader
                     title="User Management"
-                    description="Manage scholars, staff, officers, and administrators from one secure registry."
+                    description="Manage scholars, officers, and administrators from one secure registry."
                     actions={
                         <div className="flex flex-wrap items-center gap-3 flex-shrink-0">
                             <button onClick={() => setModal('create')}

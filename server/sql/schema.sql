@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS users (
   full_name VARCHAR(255) NOT NULL,
   email VARCHAR(255) UNIQUE NOT NULL,
   password VARCHAR(255) NOT NULL,
-  role ENUM('admin','scholar','staff','officer') NOT NULL DEFAULT 'scholar',
+  role ENUM('admin','scholar','officer') NOT NULL DEFAULT 'scholar',
   year_level VARCHAR(64) DEFAULT NULL,
   birth_date DATE DEFAULT NULL,
   age INT DEFAULT NULL,

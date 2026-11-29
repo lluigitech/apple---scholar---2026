@@ -270,6 +270,10 @@ const initializeDatabase = () => {
 
     let submissionsSchemaReady = Promise.resolve();
     let officerAssignmentsReady = Promise.resolve(false);
+    let finishRoleMigration;
+    const roleMigrationReady = new Promise((resolve) => {
+        finishRoleMigration = resolve;
+    });
 
     ensureColumns(db, 'users', {
         archived_at: 'DATETIME DEFAULT NULL',
@@ -364,7 +368,7 @@ const initializeDatabase = () => {
             full_name VARCHAR(255) NOT NULL,
             email VARCHAR(255) UNIQUE NOT NULL,
             password VARCHAR(255) NOT NULL,
-            role ENUM('admin','scholar','staff','officer') NOT NULL DEFAULT 'scholar',
+            role ENUM('admin','scholar','officer') NOT NULL DEFAULT 'scholar',
             year_level VARCHAR(64) DEFAULT NULL,
             birth_date DATE DEFAULT NULL,
             age INT DEFAULT NULL,
@@ -392,9 +396,22 @@ const initializeDatabase = () => {
         runQuery(
             db,
             "ALTER TABLE users MODIFY COLUMN role ENUM('admin','scholar','staff','officer') NOT NULL DEFAULT 'scholar'"
-        ).catch((roleError) => {
-            console.error('Failed to update user role enum:', roleError.message);
-        }).then(async () => {
+        )
+            .then(() => runQuery(db, "UPDATE users SET role = 'officer' WHERE role = 'staff'"))
+            .then(() => runQuery(
+                db,
+                "ALTER TABLE users MODIFY COLUMN role ENUM('admin','scholar','officer') NOT NULL DEFAULT 'scholar'"
+            ))
+            .then(() => {
+                console.log('✅ Legacy staff accounts migrated to officers');
+                finishRoleMigration(true);
+            })
+            .catch((roleError) => {
+                console.error('Failed to migrate legacy staff accounts and role enum:', roleError.message);
+                finishRoleMigration(false);
+            });
+
+        roleMigrationReady.then(async () => {
             if (!allowUserProfileColumnMigration) {
                 console.log('Skipping users profile column auto-migration in production.');
                 return;
@@ -820,7 +837,27 @@ const initializeDatabase = () => {
         UPDATE scholar_groups
         SET assigned_staff_id = created_by
         WHERE assigned_staff_id IS NULL AND created_by IS NOT NULL
-    `)).then(() => {
+    `)).then(async () => {
+        if (!await officerAssignmentsReady) {
+            throw new Error('Officer assignments table is unavailable.');
+        }
+        if (!await roleMigrationReady) {
+            throw new Error('Legacy user roles could not be migrated.');
+        }
+        await runQuery(db, `
+            INSERT IGNORE INTO officer_year_level_assignments (officer_id, year_level)
+            SELECT DISTINCT g.assigned_staff_id, scholars.year_level
+            FROM scholar_groups g
+            JOIN users assigned_officers
+              ON assigned_officers.id = g.assigned_staff_id
+             AND assigned_officers.role = 'officer'
+            JOIN scholar_group_members members ON members.group_id = g.id
+            JOIN users scholars
+              ON scholars.scholar_id = members.scholar_id
+             AND scholars.role = 'scholar'
+            WHERE scholars.year_level IS NOT NULL
+              AND TRIM(scholars.year_level) <> ''
+        `);
         console.log('✅ scholar group staff assignments ensured');
     }).catch((migrationError) => {
         console.error('Failed to migrate scholar group staff assignments:', migrationError.message);

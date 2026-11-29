@@ -89,7 +89,7 @@ const sendAnnouncement = (id = 5) => new Promise((resolve, reject) => {
   sendAnnouncementNotifyEmails(id, (error, result) => error ? reject(error) : resolve(result));
 });
 
-test('announcement notify includes every selected role and canonical year-level matches', async () => {
+test('announcement notify routes legacy staff audiences to officers and matches canonical year levels', async () => {
   announcement = {
     ...announcement,
     target_roles: JSON.stringify(['scholar', 'staff', 'officer']),
@@ -97,7 +97,6 @@ test('announcement notify includes every selected role and canonical year-level 
   };
   recipients = [
     { scholar_id: 'S-7', full_name: 'Grade Seven Scholar', email: 'scholar@example.com', role: 'scholar', year_level: 'Grade 7' },
-    { full_name: 'Staff Recipient', email: 'staff@example.com', role: 'staff' },
     { full_name: 'Officer Recipient', email: 'officer@example.com', role: 'officer' },
   ];
   sendError = null;
@@ -108,20 +107,20 @@ test('announcement notify includes every selected role and canonical year-level 
   const result = await sendAnnouncement();
 
   assert.equal(result.ok, true);
-  assert.equal(result.recipient_count, 4);
-  assert.equal(result.sent_count, 4);
+  assert.equal(result.recipient_count, 3);
+  assert.equal(result.sent_count, 3);
   assert.equal(result.failed_count, 0);
   assert.equal(result.admin_author_included, true);
   assert.equal(result.admin_author_sent, true);
   assert.deepEqual(
     sentMessages.map(message => message.to).sort(),
-    ['admin@example.com', 'officer@example.com', 'scholar@example.com', 'staff@example.com']
+    ['admin@example.com', 'officer@example.com', 'scholar@example.com']
   );
-  assert.match(recipientQuery.sql, /LOWER\(TRIM\(COALESCE\(u\.role, ''\)\)\) IN \(\?, \?, \?\)/);
+  assert.match(recipientQuery.sql, /LOWER\(TRIM\(COALESCE\(u\.role, ''\)\)\) IN \(\?, \?\)/);
   assert.match(recipientQuery.sql, /u\.email IS NOT NULL AND TRIM\(u\.email\) <> ''/);
   assert.match(recipientQuery.sql, /LOWER\(REPLACE\(REPLACE\(TRIM\(COALESCE\(u\.year_level, ''\)\)/);
-  assert.deepEqual(recipientQuery.values, ['scholar', 'staff', 'officer', 'grade 7']);
-  assert.equal(notificationLogs.length, 4);
+  assert.deepEqual(recipientQuery.values, ['scholar', 'officer', 'grade 7']);
+  assert.equal(notificationLogs.length, 3);
 });
 
 test('announcement notify reports no eligible email recipients as an error', async () => {
