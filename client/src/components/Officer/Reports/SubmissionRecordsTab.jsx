@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
-import { Download, FileText, Search, Users, AlertCircle, ChevronLeft, ChevronRight, ChevronDown, CheckCircle2, AlertTriangle, SlidersHorizontal, FilterX } from "lucide-react";
+import { Download, FileText, Search, Users, AlertCircle, ChevronLeft, ChevronRight, ChevronDown, Clock, AlertTriangle, SlidersHorizontal, FilterX } from "lucide-react";
 import { API_BASE, authHeaders } from "./ReportsHelpers";
 import { downloadReportSummaryPdf } from "../../../utils/reportPdfExport";
 import { formatYearLevelLabel } from "../../../utils/yearLevelLabels";
@@ -41,11 +41,10 @@ const currentMonthValue = () => {
 };
 
 const statusInfo = row => {
-  const value = String(row.status || row.qualityStatus || "pending").toLowerCase().replace(/_/g, "-");
-  if (value === "not-submitted") return { label: "Not Submitted", color: CLAY, bg: `${CLAY}18` };
-  if (["approved", "archived", "accepted"].includes(value)) return { label: "Accepted", color: SAGE, bg: `${SAGE}18` };
-  if (["returned", "rejected", "high-risk", "needs-revision"].includes(value)) return { label: "Needs Revision", color: CLAY, bg: `${CLAY}18` };
-  if (["medium-risk", "for-review"].includes(value)) return { label: "For Review", color: AMBER, bg: `${AMBER}18` };
+  if (!row.isMissing) return { label: "Submitted", color: SAGE, bg: `${SAGE}18` };
+  if (String(row.status || "").toLowerCase() === "not-submitted") {
+    return { label: "Not Submitted", color: CLAY, bg: `${CLAY}18` };
+  }
   return { label: "Pending", color: AMBER, bg: `${AMBER}18` };
 };
 
@@ -121,11 +120,11 @@ export default function SubmissionRecordsTab({ assignedYearLevels = [], assigned
   }, [records, search, statusFilter]);
 
   const submittedRecords = records.filter(row => !row.isMissing);
-  const acceptedCount = submittedRecords.filter(row => statusInfo(row).label === "Accepted").length;
-  const notSubmitted = records.filter(row => row.isMissing).length;
-  const totalApplicableRequirements = submittedRecords.length + notSubmitted;
+  const pendingCount = records.filter(row => row.isMissing && statusInfo(row).label === "Pending").length;
+  const notSubmitted = records.filter(row => statusInfo(row).label === "Not Submitted").length;
+  const totalApplicableRequirements = records.length;
   const complianceRate = totalApplicableRequirements
-    ? Math.round((acceptedCount / totalApplicableRequirements) * 100)
+    ? Math.round((submittedRecords.length / totalApplicableRequirements) * 100)
     : 0;
   const totalPages = Math.max(1, Math.ceil(filteredRecords.length / pageSize));
   const currentPage = Math.min(page, totalPages);
@@ -182,7 +181,7 @@ export default function SubmissionRecordsTab({ assignedYearLevels = [], assigned
           requirement: row.requirement,
           period: periodLabel(row.period || row.submittedAt?.slice(0, 7)),
           submittedAt: row.submittedAt,
-          reviewStatus: statusInfo(row).label,
+          status: statusInfo(row).label,
         })),
       });
     } catch (downloadError) {
@@ -206,10 +205,10 @@ export default function SubmissionRecordsTab({ assignedYearLevels = [], assigned
   };
 
   const statCards = [
-    { label: "Total Submissions", value: submittedRecords.length, note: "Submitted requirements for selected filters", Icon: FileText, color: DEEP },
-    { label: "Accepted", value: acceptedCount, note: totalApplicableRequirements ? `${Math.round((acceptedCount / totalApplicableRequirements) * 100)}% of applicable requirements` : "No requirements due", Icon: CheckCircle2, color: SAGE },
-    { label: "Not Submitted", value: notSubmitted, note: "Past-due requirements without a submission", Icon: AlertTriangle, color: CLAY },
-    { label: "Submission Rate", value: `${complianceRate}%`, note: `${acceptedCount} of ${totalApplicableRequirements} applicable requirements`, Icon: Users, color: AMBER },
+    { label: "Submitted", value: submittedRecords.length, note: "Requirements with a file on record", Icon: FileText, color: DEEP },
+    { label: "Pending", value: pendingCount, note: "Before the task deadline", Icon: Clock, color: AMBER },
+    { label: "Not Submitted", value: notSubmitted, note: "Past the task deadline", Icon: AlertTriangle, color: CLAY },
+    { label: "Submission Rate", value: `${complianceRate}%`, note: `${submittedRecords.length} of ${totalApplicableRequirements} requirements`, Icon: Users, color: SAGE },
   ];
 
   const requirementColors = {
@@ -348,10 +347,8 @@ export default function SubmissionRecordsTab({ assignedYearLevels = [], assigned
             <label htmlFor="sr-status" style={labelStyle}>Status</label>
             <select id="sr-status" className="sr-field" value={statusFilter} onChange={event => { setPage(1); setStatusFilter(event.target.value); }} style={{ ...fieldStyle, cursor: "pointer" }}>
               <option value="all">All Statuses</option>
-              <option value="accepted">Accepted</option>
+              <option value="submitted">Submitted</option>
               <option value="pending">Pending</option>
-              <option value="needs revision">Needs Revision</option>
-              <option value="for review">For Review</option>
               <option value="not submitted">Not Submitted</option>
             </select>
           </div>
@@ -368,7 +365,7 @@ export default function SubmissionRecordsTab({ assignedYearLevels = [], assigned
       <section style={{ ...surface, padding: "clamp(12px, 3vw, 16px)", minWidth: 0 }}>
         <div className="mb-4">
           <h2 style={{ ...display, color: INK, fontSize: "1.2rem", fontWeight: 600 }}>Submission Records</h2>
-          <p style={{ ...body, color: MUTED, fontSize: "0.78rem", marginTop: 2 }}>List of scholars and their submitted requirements.</p>
+          <p style={{ ...body, color: MUTED, fontSize: "0.78rem", marginTop: 2 }}>Latest task requirements and their deadline-based submission statuses for the selected period.</p>
         </div>
 
         {error && <div role="alert" className="mb-3 flex items-center gap-2" style={{ ...body, padding: "10px 12px", borderRadius: 8, color: CLAY, background: `${CLAY}12`, fontSize: "0.78rem" }}><AlertCircle size={15} className="flex-shrink-0" />{error}</div>}

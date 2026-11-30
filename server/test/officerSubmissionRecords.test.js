@@ -26,20 +26,15 @@ const fakeDb = {
         return [filteredScholars, []];
       }
       if (sql.includes('FROM tasks t')) {
-        let filteredTasks = sql.includes("DATE_FORMAT(t.due_date, '%Y-%m') = ?")
-          ? tasks.filter(task => String(task.due_date || '').slice(0, 7) === values[values.length - 1])
-          : tasks;
-        const today = new Date().toISOString().slice(0, 10);
-        return [filteredTasks.map(task => ({
+        const today = dateOffset(0);
+        return [tasks.map(task => ({
           ...task,
-          is_due: String(task.due_date || '').slice(0, 10) <= today ? 1 : 0,
+          is_due: String(task.due_date || '').slice(0, 10) < today ? 1 : 0,
         })), []];
       }
       if (sql.includes('FROM tasks')) {
-        const today = new Date().toISOString().slice(0, 10);
-        const limit = new Date(`${today}T00:00:00`);
-        limit.setDate(limit.getDate() + 3);
-        const end = limit.toISOString().slice(0, 10);
+        const today = dateOffset(0);
+        const end = dateOffset(3);
         return [tasks.filter(task => String(task.due_date || '').slice(0, 10) >= today
           && String(task.due_date || '').slice(0, 10) <= end), []];
       }
@@ -47,7 +42,7 @@ const fakeDb = {
         return [submissions, []];
       }
       if (sql.includes('FROM grades')) {
-        return [grades.filter(row => row.verification_status !== 'approved' || row.finalized_at), []];
+        return [grades.map(row => ({ ...row, submitted_at: row.submitted_at || row.created_at })), []];
       }
       throw new Error(`Unexpected query: ${sql}`);
     },
@@ -100,7 +95,22 @@ test('submission records apply reporting date ranges to task due dates', async (
   const dateFrom = `${dateFromValue.getFullYear()}-${String(dateFromValue.getMonth() + 1).padStart(2, '0')}-${String(dateFromValue.getDate()).padStart(2, '0')}`;
   scholars = [{ scholar_id: 'S-1', full_name: 'Range Scholar', year_level: 'grade_12' }];
   assignedLevels = ['grade_12'];
-  tasks = [];
+  const outsideRange = new Date(`${dateFrom}T00:00:00.000Z`);
+  outsideRange.setUTCDate(outsideRange.getUTCDate() - 1);
+  const outsideDate = outsideRange.toISOString().slice(0, 10);
+  tasks = [{
+    id: 1,
+    type: 'Monthly Report',
+    due_date: outsideDate,
+    created_at: `${outsideDate} 08:00:00`,
+    target_year_levels: '["grade_12"]',
+  }, {
+    id: 2,
+    type: 'COR Upload',
+    due_date: dateTo,
+    created_at: `${dateTo} 08:00:00`,
+    target_year_levels: '["grade_12"]',
+  }];
   submissions = [];
   grades = [];
   queryLog.length = 0;
@@ -111,9 +121,10 @@ test('submission records apply reporting date ranges to task due dates', async (
   });
 
   assert.equal(response.statusCode, 200);
-  assert.ok(queryLog.some(({ sql, values }) => sql.includes('DATE(t.due_date) >= ?')
-    && values.includes(dateFrom) && values.includes(dateTo)));
-  assert.deepEqual(response.body.records, []);
+  const tasksQuery = queryLog.find(({ sql }) => sql.includes('FROM tasks t'))?.sql;
+  assert.ok(tasksQuery);
+  assert.doesNotMatch(tasksQuery, /DATE\(t\.due_date\)\s*[<>]=?\s*\?/i);
+  assert.deepEqual(response.body.records.map(record => record.requirement), ['COR']);
 });
 
 test('submission records reject invalid reporting date ranges', async () => {
@@ -130,8 +141,16 @@ test('submission records reject invalid reporting date ranges', async () => {
 
 const currentMonth = new Date().toISOString().slice(0, 7);
 const currentMonthFirstDay = `${currentMonth}-01`;
+const dateOffset = days => {
+  const date = new Date();
+  date.setHours(0, 0, 0, 0);
+  date.setDate(date.getDate() + days);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
 
-test('shows submitted records and creates a typed missing row after the requirement is due', async () => {
+test('reports file-on-record submissions and marks overdue missing requirements Not Submitted', async () => {
+  const dueDate = dateOffset(-1);
+  const reportMonth = dueDate.slice(0, 7);
   scholars = [
     { scholar_id: 'S-1', full_name: 'Submitted Scholar', year_level: 'grade_12' },
     { scholar_id: 'S-2', full_name: 'Pending Scholar', year_level: 'grade_12' },
@@ -140,14 +159,14 @@ test('shows submitted records and creates a typed missing row after the requirem
   tasks = [{
     id: 31,
     type: 'Monthly Report',
-    due_date: currentMonthFirstDay,
-    created_at: `${currentMonthFirstDay} 08:00:00`,
+    due_date: dueDate,
+    created_at: `${dueDate} 08:00:00`,
     target_year_levels: '["grade_12"]',
   }, {
     id: 32,
     type: 'COR Upload',
-    due_date: currentMonthFirstDay,
-    created_at: `${currentMonthFirstDay} 08:00:00`,
+    due_date: dueDate,
+    created_at: `${dueDate} 08:00:00`,
     target_year_levels: '["grade_11"]',
   }];
   submissions = [
@@ -156,7 +175,7 @@ test('shows submitted records and creates a typed missing row after the requirem
       scholar_id: 'S-1',
       scholar_name: 'Submitted Scholar',
       submission_type: 'letter',
-      submitted_at: `${currentMonthFirstDay} 09:00:00`,
+      submitted_at: `${dueDate} 09:00:00`,
       status: 'approved',
       finalized_at: '2026-10-28 09:00:00',
       generated_pdf_path: 'https://example.test/letter.pdf',
@@ -166,7 +185,7 @@ test('shows submitted records and creates a typed missing row after the requirem
       scholar_id: 'S-2',
       scholar_name: 'Pending Scholar',
       submission_type: 'letter',
-      submitted_at: `${currentMonthFirstDay} 09:00:00`,
+      submitted_at: `${dueDate} 09:00:00`,
       status: 'pending',
     },
   ];
@@ -174,25 +193,26 @@ test('shows submitted records and creates a typed missing row after the requirem
 
   const response = await invoke(officerController.getSubmissionRecords, {
     user: { id: 4, role: 'admin' },
-    query: { document_type: 'letter', month: currentMonth },
+    query: { document_type: 'letter', month: reportMonth },
   });
 
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.records.length, 3);
   const submitted = response.body.records.find(record => record.scholarId === 'S-1');
   assert.equal(submitted.scholarId, 'S-1');
-  assert.equal(submitted.status, 'approved');
+  assert.equal(submitted.status, 'submitted');
   const pending = response.body.records.find(record => record.scholarId === 'S-2');
-  assert.equal(pending.status, 'pending');
+  assert.equal(pending.status, 'submitted');
   const missing = response.body.records.find(record => record.isMissing);
   assert.equal(missing.scholarId, 'S-3');
   assert.equal(missing.requirement, 'Monthly Letter');
-  assert.equal(missing.period, currentMonth);
+  assert.equal(missing.period, reportMonth);
   assert.equal(missing.status, 'not-submitted');
   assert.equal(missing.filePath, null);
 });
 
 test('keeps submitted and missing records for a deleted task in historical reports', async () => {
+  const dueDate = dateOffset(-1);
   scholars = [
     { scholar_id: 'S-1', full_name: 'Submitted Scholar', year_level: 'grade_12' },
     { scholar_id: 'S-2', full_name: 'Missing Scholar', year_level: 'grade_12' },
@@ -200,8 +220,8 @@ test('keeps submitted and missing records for a deleted task in historical repor
   tasks = [{
     id: 33,
     type: 'Monthly Report',
-    due_date: currentMonthFirstDay,
-    created_at: `${currentMonthFirstDay} 08:00:00`,
+    due_date: dueDate,
+    created_at: `${dueDate} 08:00:00`,
     target_year_levels: '["grade_12"]',
     is_active: 0,
   }];
@@ -210,7 +230,7 @@ test('keeps submitted and missing records for a deleted task in historical repor
     scholar_id: 'S-1',
     scholar_name: 'Submitted Scholar',
     submission_type: 'letter',
-    submitted_at: `${currentMonthFirstDay} 09:00:00`,
+    submitted_at: `${dueDate} 09:00:00`,
     status: 'approved',
   }];
   grades = [];
@@ -218,11 +238,11 @@ test('keeps submitted and missing records for a deleted task in historical repor
 
   const response = await invoke(officerController.getSubmissionRecords, {
     user: { id: 4, role: 'admin' },
-    query: { document_type: 'letter', month: currentMonth },
+    query: { document_type: 'letter', month: dueDate.slice(0, 7) },
   });
 
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(response.body.records.map(record => record.status).sort(), ['approved', 'not-submitted']);
+  assert.deepEqual(response.body.records.map(record => record.status).sort(), ['not-submitted', 'submitted']);
   const tasksQuery = queryLog.find(({ sql }) => sql.includes('FROM tasks t'))?.sql;
   assert.ok(tasksQuery);
   assert.doesNotMatch(tasksQuery, /t\.is_active\s*=\s*1/i);
@@ -256,7 +276,7 @@ test('includes pending submissions for a requirement due in September even if it
   assert.equal(response.body.records.length, 1);
   assert.equal(response.body.records[0].scholarId, 'S-1');
   assert.equal(response.body.records[0].period, '2026-09');
-  assert.equal(response.body.records[0].status, 'pending');
+  assert.equal(response.body.records[0].status, 'submitted');
   assert.equal(response.body.records[0].isMissing, undefined);
 });
 
@@ -429,14 +449,15 @@ test('does not report submissions or missing requirements when no task is due', 
   assert.equal(response.body.records.some(record => record.isMissing), false);
 });
 
-test('shows approved submissions in Reports even without a finalization timestamp', async () => {
+test('reports uploaded submissions regardless of review outcome', async () => {
+  const dueDate = dateOffset(-1);
   scholars = [{ scholar_id: 'S-1', full_name: 'Scholar', year_level: 'college_1' }];
   assignedLevels = [];
   tasks = [{
     id: 64,
     type: 'Monthly Report',
-    due_date: currentMonthFirstDay,
-    created_at: `${currentMonthFirstDay} 08:00:00`,
+    due_date: dueDate,
+    created_at: `${dueDate} 08:00:00`,
     target_year_levels: '["college_1"]',
   }];
   submissions = [{
@@ -444,7 +465,7 @@ test('shows approved submissions in Reports even without a finalization timestam
     scholar_id: 'S-1',
     scholar_name: 'Scholar',
     submission_type: 'letter',
-    submitted_at: `${currentMonthFirstDay} 09:00:00`,
+    submitted_at: `${dueDate} 09:00:00`,
     status: 'approved',
     finalized_at: null,
   }];
@@ -452,23 +473,22 @@ test('shows approved submissions in Reports even without a finalization timestam
 
   const response = await invoke(officerController.getSubmissionRecords, {
     user: { id: 4, role: 'admin' },
-    query: { document_type: 'letter', month: currentMonth },
+    query: { document_type: 'letter', month: dueDate.slice(0, 7) },
   });
 
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.records.length, 1);
-  assert.equal(response.body.records[0].status, 'approved');
+  assert.equal(response.body.records[0].status, 'submitted');
   assert.equal(response.body.records[0].isMissing, undefined);
 });
 
-test('shows accepted submissions early but withholds pending and missing rows until the due date', async () => {
+test('shows every uploaded file as Submitted and unexpired missing requirements as Pending', async () => {
   scholars = [
     { scholar_id: 'S-1', full_name: 'Approved Scholar', year_level: 'college_1' },
     { scholar_id: 'S-2', full_name: 'Pending Scholar', year_level: 'college_1' },
+    { scholar_id: 'S-3', full_name: 'No File Scholar', year_level: 'college_1' },
   ];
-  const future = new Date();
-  future.setDate(future.getDate() + 5);
-  const futureDate = `${future.getFullYear()}-${String(future.getMonth() + 1).padStart(2, '0')}-${String(future.getDate()).padStart(2, '0')}`;
+  const futureDate = dateOffset(5);
   tasks = [{
     id: 71,
     type: 'Monthly Report',
@@ -498,56 +518,156 @@ test('shows accepted submissions early but withholds pending and missing rows un
 
   const response = await invoke(officerController.getSubmissionRecords, {
     user: { id: 4, role: 'admin' },
-    query: { document_type: 'all', month: currentMonth },
+    query: { document_type: 'all', month: futureDate.slice(0, 7) },
   });
 
-  test('compliance due reminders only include assigned scholars without a valid submission', async () => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const dueDate = new Date(today);
-    dueDate.setDate(dueDate.getDate() + 2);
-    const dateOnly = value => `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
-    const due = dateOnly(dueDate);
-    const createdAt = `${dateOnly(today)} 08:00:00`;
-    assignedLevels = ['grade_12'];
-    scholars = [
-      { scholar_id: 'S-1', full_name: 'Needs Submission', year_level: 'grade_12' },
-      { scholar_id: 'S-2', full_name: 'Pending Review', year_level: 'grade_12' },
-      { scholar_id: 'S-3', full_name: 'Returned Submission', year_level: 'grade_12' },
-      { scholar_id: 'S-4', full_name: 'Other Year', year_level: 'grade_11' },
-    ];
-    tasks = [{
-      id: 301,
-      title: 'Monthly Report',
-      type: 'Monthly Report',
-      due_date: due,
-      created_at: createdAt,
-      target_year_levels: '["grade_12"]',
-      days_remaining: 2,
-    }];
-    submissions = [
-      { scholar_id: 'S-2', submission_type: 'letter', status: 'pending', submitted_at: `${dateOnly(today)} 09:00:00` },
-      { scholar_id: 'S-3', submission_type: 'letter', status: 'returned', submitted_at: `${dateOnly(today)} 10:00:00` },
-    ];
-    grades = [];
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.records.length, 3);
+  assert.deepEqual(
+    response.body.records.map(record => [record.scholarId, record.status]).sort(),
+    [['S-1', 'submitted'], ['S-2', 'submitted'], ['S-3', 'pending']]
+  );
+});
 
-    const response = await invoke(officerController.getComplianceDueReminders, {
-      user: { id: 8, role: 'officer' },
-    });
+test('keeps a requirement Pending on its due date', async () => {
+  const dueDate = dateOffset(0);
+  scholars = [{ scholar_id: 'S-1', full_name: 'Scholar', year_level: 'college_1' }];
+  tasks = [{
+    id: 73,
+    type: 'Monthly Report',
+    due_date: dueDate,
+    created_at: `${dueDate} 08:00:00`,
+    target_year_levels: '["college_1"]',
+  }];
+  submissions = [];
+  grades = [];
 
-    assert.equal(response.statusCode, 200);
-    assert.equal(response.body.length, 1);
-    assert.equal(response.body[0].id, 301);
-    assert.equal(response.body[0].days_remaining, 2);
-    assert.deepEqual(response.body[0].scholars, [
-      { scholar_id: 'S-1', full_name: 'Needs Submission' },
-      { scholar_id: 'S-3', full_name: 'Returned Submission' },
-    ]);
+  const response = await invoke(officerController.getSubmissionRecords, {
+    user: { id: 4, role: 'admin' },
+    query: { document_type: 'letter', month: dueDate.slice(0, 7) },
   });
 
   assert.equal(response.statusCode, 200);
   assert.equal(response.body.records.length, 1);
-  assert.equal(response.body.records[0].scholarId, 'S-1');
-  assert.equal(response.body.records[0].status, 'approved');
-  assert.equal(response.body.records.some(record => record.scholarId === 'S-2' || record.isMissing), false);
+  assert.equal(response.body.records[0].status, 'pending');
+});
+
+test('reports only the latest task for each requirement type', async () => {
+  const dueDate = currentMonthFirstDay;
+  scholars = [{ scholar_id: 'S-1', full_name: 'Scholar', year_level: 'college_1' }];
+  tasks = [{
+    id: 80,
+    type: 'Monthly Report',
+    due_date: dueDate,
+    created_at: `${dueDate} 08:00:00`,
+    target_year_levels: '["college_1"]',
+  }, {
+    id: 81,
+    type: 'Monthly Report',
+    due_date: dueDate,
+    created_at: `${dueDate} 10:00:00`,
+    target_year_levels: '["college_1"]',
+  }];
+  submissions = [{
+    id: 80,
+    scholar_id: 'S-1',
+    scholar_name: 'Scholar',
+    submission_type: 'letter',
+    submitted_at: `${dueDate} 09:00:00`,
+    status: 'approved',
+  }, {
+    id: 81,
+    scholar_id: 'S-1',
+    scholar_name: 'Scholar',
+    submission_type: 'letter',
+    submitted_at: `${dueDate} 11:00:00`,
+    status: 'returned',
+  }];
+  grades = [];
+
+  const response = await invoke(officerController.getSubmissionRecords, {
+    user: { id: 4, role: 'admin' },
+    query: { document_type: 'letter', month: currentMonth },
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.records.length, 1);
+  assert.equal(response.body.records[0].id, 81);
+  assert.equal(response.body.records[0].status, 'submitted');
+});
+
+test('counts approved grades on file as Submitted', async () => {
+  const dueDate = dateOffset(-1);
+  scholars = [{ scholar_id: 'S-1', full_name: 'Scholar', year_level: 'college_1' }];
+  tasks = [{
+    id: 82,
+    type: 'Report Card',
+    due_date: dueDate,
+    created_at: `${dueDate} 08:00:00`,
+    target_year_levels: '["college_1"]',
+  }];
+  submissions = [];
+  grades = [{
+    id: 82,
+    scholar_id: 'S-1',
+    proof_path: 'https://example.test/grades.pdf',
+    verification_status: 'approved',
+    finalized_at: `${dueDate} 10:00:00`,
+    created_at: `${dueDate} 09:00:00`,
+    scholar_name: 'Scholar',
+    year_level: 'college_1',
+  }];
+
+  const response = await invoke(officerController.getSubmissionRecords, {
+    user: { id: 4, role: 'admin' },
+    query: { document_type: 'grades', month: dueDate.slice(0, 7) },
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.records.length, 1);
+  assert.equal(response.body.records[0].status, 'submitted');
+});
+
+test('compliance due reminders only include assigned scholars without a valid submission', async () => {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const dueDate = new Date(today);
+  dueDate.setDate(dueDate.getDate() + 2);
+  const dateOnly = value => `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+  const due = dateOnly(dueDate);
+  const createdAt = `${dateOnly(today)} 08:00:00`;
+  assignedLevels = ['grade_12'];
+  scholars = [
+    { scholar_id: 'S-1', full_name: 'Needs Submission', year_level: 'grade_12' },
+    { scholar_id: 'S-2', full_name: 'Pending Review', year_level: 'grade_12' },
+    { scholar_id: 'S-3', full_name: 'Returned Submission', year_level: 'grade_12' },
+    { scholar_id: 'S-4', full_name: 'Other Year', year_level: 'grade_11' },
+  ];
+  tasks = [{
+    id: 301,
+    title: 'Monthly Report',
+    type: 'Monthly Report',
+    due_date: due,
+    created_at: createdAt,
+    target_year_levels: '["grade_12"]',
+    days_remaining: 2,
+  }];
+  submissions = [
+    { scholar_id: 'S-2', submission_type: 'letter', status: 'pending', submitted_at: `${dateOnly(today)} 09:00:00` },
+    { scholar_id: 'S-3', submission_type: 'letter', status: 'returned', submitted_at: `${dateOnly(today)} 10:00:00` },
+  ];
+  grades = [];
+
+  const response = await invoke(officerController.getComplianceDueReminders, {
+    user: { id: 8, role: 'officer' },
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.length, 1);
+  assert.equal(response.body[0].id, 301);
+  assert.equal(response.body[0].days_remaining, 2);
+  assert.deepEqual(response.body[0].scholars, [
+    { scholar_id: 'S-1', full_name: 'Needs Submission' },
+    { scholar_id: 'S-3', full_name: 'Returned Submission' },
+  ]);
 });

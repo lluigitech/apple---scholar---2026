@@ -36,7 +36,6 @@ import OfficerTaskAssignment from './pages/Officer/OfficerTaskAssignment';
 import OfficerSettings from './pages/Officer/OfficerSettings';
 import OfficerDutyAssignment from './pages/Officer/OfficerDutyAssignment';
 import OfficerDutyAttendance from './pages/Officer/OfficerDutyAttendance';
-import OfficerOperationsOverview from './pages/Officer/OfficerOperationsOverview';
 import AdminDutyAssignment from './pages/Admin/AdminDutyAssignment';
 import AdminSettings from './pages/Admin/AdminSettings';
 

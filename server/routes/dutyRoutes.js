@@ -6,7 +6,7 @@ const { logPrivacyAccess } = require('../middleware/privacyAccess');
 
 const dutyReaders = [verifyToken, requireRole(['admin', 'officer'])];
 const dutyManagers = [verifyToken, requireRole(['admin', 'officer'])];
-const authenticatedUsers = [verifyToken];
+const dutyCreators = [verifyToken, requireRole(['admin'])];
 const attendanceAccess = (getScholarId, action) => [verifyToken, async (req, res, next) => {
 	const scholarId = getScholarId(req);
 	const isManager = req.user?.role === 'admin';
@@ -29,10 +29,10 @@ const allowOwnAttendance = attendanceAccess((req) => req.params.scholar_id, 'VIE
 const allowOwnAttendanceMark = attendanceAccess((req) => req.body?.scholar_id, 'RECORD_ATTENDANCE');
 
 // ─── CREATE DUTY (now with QR token + group assignment) ──────
-router.post('/', dutyManagers, dutyController.createDuty);
+router.post('/', dutyCreators, dutyController.createDuty);
 
 // ─── GET ALL DUTIES ───────────────────────────────────────────
-router.get('/', authenticatedUsers, dutyController.getAllDuties);
+router.get('/', dutyReaders, dutyController.getAllDuties);
 
 // ─── GET ATTENDANCE BY SCHOLAR ────────────────────────────────
 router.get('/attendance/:scholar_id', allowOwnAttendance, dutyController.getAttendanceByScholar);

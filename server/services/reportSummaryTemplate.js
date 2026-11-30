@@ -51,19 +51,19 @@ const buildReportSummaryHTML = ({
   const normalizeReviewStatus = value => String(value || '').trim().toLowerCase();
   const submissionRecordPillClass = value => {
     const status = normalizeReviewStatus(value);
-    return status === 'accepted' ? 'pill-good' : status === 'pending' ? 'pill-late' : 'pill-bad';
+    return status === 'submitted' ? 'pill-good' : status === 'pending' ? 'pill-late' : 'pill-bad';
   };
-  const submissionRecordAcceptedCount = isSubmissionRecords
-    ? detailRows.filter(row => normalizeReviewStatus(row.reviewStatus) === 'accepted').length
+  const submissionRecordSubmittedCount = isSubmissionRecords
+    ? detailRows.filter(row => normalizeReviewStatus(row.status) === 'submitted').length
     : 0;
   const submissionRecordPendingCount = isSubmissionRecords
-    ? detailRows.filter(row => normalizeReviewStatus(row.reviewStatus) === 'pending').length
+    ? detailRows.filter(row => normalizeReviewStatus(row.status) === 'pending').length
     : 0;
   const submissionRecordMissingCount = isSubmissionRecords
-    ? detailRows.filter(row => normalizeReviewStatus(row.reviewStatus) === 'not submitted').length
+    ? detailRows.filter(row => normalizeReviewStatus(row.status) === 'not submitted').length
     : 0;
   const submissionRecordMissingNames = isSubmissionRecords
-    ? detailRows.filter(row => normalizeReviewStatus(row.reviewStatus) === 'not submitted').map(row => row.scholarName)
+    ? detailRows.filter(row => normalizeReviewStatus(row.status) === 'not submitted').map(row => row.scholarName)
     : [];
   const submissionRecordRows = isSubmissionRecords ? detailRows.map(row => `
       <tr>
@@ -73,7 +73,7 @@ const buildReportSummaryHTML = ({
         <td>${escapeHtml(row.requirement || '—')}</td>
         <td>${escapeHtml(row.period || '—')}</td>
         <td>${escapeHtml(formatDate(row.submittedAt))}</td>
-        <td><span class="status-pill ${submissionRecordPillClass(row.reviewStatus)}">${escapeHtml(String(row.reviewStatus || '—').trim())}</span></td>
+        <td><span class="status-pill ${submissionRecordPillClass(row.status)}">${escapeHtml(String(row.status || '—').trim())}</span></td>
       </tr>`).join('') : '';
   const monthlyLetterReviewRows = isMonthlyLetterReview ? detailRows.map(row => `
       <tr>
@@ -192,10 +192,10 @@ const buildReportSummaryHTML = ({
             </section>`
           : isSubmissionRecords
             ? `<section class="summary submission-records-summary">
-                <div class="summary-card" style="border-top-color:var(--good)"><span class="summary-label">ACCEPTED</span><strong>${submissionRecordAcceptedCount}</strong></div>
+                <div class="summary-card" style="border-top-color:var(--good)"><span class="summary-label">SUBMITTED</span><strong>${submissionRecordSubmittedCount}</strong></div>
                 <div class="summary-card" style="border-top-color:var(--bronze)"><span class="summary-label">PENDING</span><strong>${submissionRecordPendingCount}</strong></div>
                 <div class="summary-card" style="border-top-color:var(--maroon)"><span class="summary-label">NOT SUBMITTED</span><strong>${submissionRecordMissingCount}</strong></div>
-                <div class="summary-card" style="border-top-color:var(--ink-soft)"><span class="summary-label">TOTAL RECORDS</span><strong>${detailRows.length}</strong></div>
+                <div class="summary-card" style="border-top-color:var(--ink-soft)"><span class="summary-label">TOTAL REQUIREMENTS</span><strong>${detailRows.length}</strong></div>
               </section>
               ${submissionRecordMissingNames.length ? `<section class="missing-names-card"><span class="summary-label">SCHOLARS WITHOUT SUBMISSION</span><span>${escapeHtml(submissionRecordMissingNames.join(', ') || 'None')}</span></section>` : ''}`
           : detailRows.length

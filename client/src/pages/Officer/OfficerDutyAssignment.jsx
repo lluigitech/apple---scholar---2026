@@ -210,7 +210,7 @@ const OfficerDutyAssignment = () => {
     const userId = localStorage.getItem('user_id') || localStorage.getItem('id');
     const role = String(localStorage.getItem('role') || '').toLowerCase();
     const isAdmin = role === 'admin';
-    const canManageDuties = isAdmin || role === 'officer';
+    const canCreateDuties = isAdmin;
 
     const [duties, setDuties]         = useState([]);
     const [groups, setGroups]         = useState([]);
@@ -400,14 +400,14 @@ const OfficerDutyAssignment = () => {
                     <div className="min-w-0">
                         <p style={{ ...sans, fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.1em', color: GOLD }}>{isAdmin ? 'ADMIN PORTAL' : 'OFFICER PORTAL'}</p>
                         <h1 style={{ ...serif, fontSize: 'clamp(1.6rem, 4vw, 2rem)', fontWeight: 700, color: MAROON, lineHeight: 1.15, marginTop: 3 }}>
-                            Duty Operations Center
+                            Duty Assignment
                         </h1>
                         <p style={{ ...sans, fontSize: '0.9rem', color: MUTED, marginTop: 6, lineHeight: 1.55 }}>
-                            {isAdmin ? 'Create duties and manage schedules for assigned scholar groups.' : 'Manage duty schedules for your assigned scholar groups.'}
+                            {isAdmin ? 'Create duties and manage schedules for assigned scholar groups.' : 'View scheduled duties for your assigned scholar groups and record attendance.'}
                         </p>
                     </div>
 
-                    {canManageDuties && (
+                    {canCreateDuties && (
                         <div className="flex items-center gap-2.5 flex-wrap flex-shrink-0">
                             <button type="button" onClick={() => { setShowCreate(true); setFormError(''); }}
                                 className="ov-btn flex items-center justify-center gap-2 transition-opacity hover:opacity-85"
@@ -477,7 +477,7 @@ const OfficerDutyAssignment = () => {
                                 {hasFilters ? 'No matching duties' : 'No duties scheduled yet'}
                             </p>
                             <p style={{ ...sans, fontSize: '0.8rem', color: MUTED, marginTop: 4 }}>
-                                {hasFilters ? 'Try adjusting your search or status filter.' : 'Create a duty to assign it to a scholar group.'}
+                                {hasFilters ? 'Try adjusting your search or status filter.' : 'Ask an administrator to schedule a duty for your group.'}
                             </p>
                         </div>
                     ) : (
@@ -544,7 +544,7 @@ const OfficerDutyAssignment = () => {
             </div>
 
             {/* ── CREATE DUTY MODAL ── */}
-            {canManageDuties && showCreate && (
+            {canCreateDuties && showCreate && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4" style={{ background: 'rgba(36,21,18,0.5)' }} role="dialog" aria-modal="true" aria-label="Create New Duty">
                     <div className="w-full sm:max-w-xl h-full sm:h-auto max-h-full sm:max-h-[90vh] overflow-y-auto rounded-none sm:rounded-2xl" style={{ background: SURFACE, border: `1px solid ${BORDER}`, boxShadow: '0 6px 16px rgba(36,21,18,0.08), 0 18px 40px -18px rgba(109,33,64,0.30)' }}>
                         <div className="flex items-center justify-between gap-3 sticky top-0 z-10" style={{ padding: 'clamp(16px, 4vw, 20px) clamp(16px, 4vw, 24px) 16px', borderBottom: `1px solid ${BORDER}`, background: SURFACE }}>

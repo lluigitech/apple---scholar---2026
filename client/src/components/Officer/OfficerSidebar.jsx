@@ -68,7 +68,7 @@ const OfficerSidebar = ({ isOpen, onClose, collapsed = false }) => {
         {
             group: 'Management',
             items: [
-                { name: 'Manual Validation', path: '/officer/validation', icon: ClipboardCheck },
+                { name: 'Submission Tracking', path: '/officer/validation', icon: ClipboardCheck },
                 { name: 'Task Progress', path: '/officer/task-assignment', icon: ClipboardList },
                 { name: 'Duty Assignment', path: '/officer/duty-assignment', icon: ClipboardList },
                 { name: 'Duty Attendance', path: '/officer/duty-attendance', icon: CalendarCheck },

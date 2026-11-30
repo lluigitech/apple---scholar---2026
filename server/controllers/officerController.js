@@ -561,27 +561,13 @@ exports.getSubmissionRecords = async (req, res) => {
         if (!scholars.length) return res.json({ totalScholars: 0, records: [] });
 
         const scholarIds = scholars.map(scholar => scholar.scholar_id);
-        const taskConditions = ['t.due_date IS NOT NULL'];
-        const taskValues = [];
-        if (month) {
-            taskConditions.push("DATE_FORMAT(t.due_date, '%Y-%m') = ?");
-            taskValues.push(month);
-        }
-        if (date_from) {
-            taskConditions.push('DATE(t.due_date) >= ?');
-            taskValues.push(date_from);
-        }
-        if (date_to) {
-            taskConditions.push('DATE(t.due_date) <= ?');
-            taskValues.push(date_to);
-        }
         const [tasks] = await db.promise().query(
             `SELECT t.id, t.type, t.due_date, t.created_at, t.target_year_levels,
-                    CASE WHEN t.due_date <= CURDATE() THEN 1 ELSE 0 END AS is_due
+                    CASE WHEN DATE(t.due_date) < CURDATE() THEN 1 ELSE 0 END AS is_due
              FROM tasks t
-             WHERE ${taskConditions.join(' AND ')}
-             ORDER BY t.due_date ASC, t.id ASC`,
-            taskValues
+             WHERE t.due_date IS NOT NULL
+             ORDER BY t.created_at DESC, t.id DESC`,
+            []
         );
 
         const taskTypes = {
@@ -595,16 +581,37 @@ exports.getSubmissionRecords = async (req, res) => {
             || (document_type === 'grades' && ['grades', 'report_card'].includes(type))
             || type === document_type
         );
-        const dueTasks = tasks.filter(task => {
-            const taskRequirement = taskTypes[String(task.type || '').trim().toLowerCase()];
-            return taskRequirement && matchesSelectedType(taskRequirement.submissionType);
-        });
         const dateTimeValue = value => {
             if (!value) return '';
             if (!(value instanceof Date)) return String(value).replace('T', ' ').slice(0, 19);
             const pad = part => String(part).padStart(2, '0');
             return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())} ${pad(value.getHours())}:${pad(value.getMinutes())}:${pad(value.getSeconds())}`;
         };
+        const latestTaskByType = new Map();
+        for (const task of tasks) {
+            const taskRequirement = taskTypes[String(task.type || '').trim().toLowerCase()];
+            if (!taskRequirement) continue;
+            const current = latestTaskByType.get(taskRequirement.submissionType);
+            const taskCreatedAt = dateTimeValue(task.created_at);
+            const currentCreatedAt = current ? dateTimeValue(current.created_at) : '';
+            const taskId = Number(task.id);
+            const currentId = current ? Number(current.id) : 0;
+            if (!current
+                || taskCreatedAt > currentCreatedAt
+                || (taskCreatedAt === currentCreatedAt && taskId > currentId)) {
+                latestTaskByType.set(taskRequirement.submissionType, task);
+            }
+        }
+        const dueTasks = [...latestTaskByType.values()].filter(task => {
+            const taskRequirement = taskTypes[String(task.type || '').trim().toLowerCase()];
+            const dueDate = task.due_date instanceof Date
+                ? formatDate(task.due_date)
+                : String(task.due_date || '').slice(0, 10);
+            return matchesSelectedType(taskRequirement.submissionType)
+                && (!month || dueDate.slice(0, 7) === month)
+                && (!date_from || dueDate >= date_from)
+                && (!date_to || dueDate <= date_to);
+        });
         const earliestTaskCreatedAt = dueTasks
             .map(task => dateTimeValue(task.created_at))
             .filter(Boolean)
@@ -615,7 +622,6 @@ exports.getSubmissionRecords = async (req, res) => {
         if (dueTasks.length) {
             const submissionConditions = [
                 's.scholar_id IN (?)',
-                'COALESCE(s.archived_at, s.archive_at) IS NULL',
             ];
             const submissionValues = [scholarIds];
             if (document_type === 'letter') submissionConditions.push("s.submission_type = 'letter'");
@@ -640,10 +646,7 @@ exports.getSubmissionRecords = async (req, res) => {
             submissions = submissionRows;
 
             if (document_type === 'all' || document_type === 'grades') {
-                const gradeConditions = [
-                    'g.scholar_id IN (?)',
-                    "(LOWER(COALESCE(g.verification_status, '')) <> 'approved' OR g.finalized_at IS NOT NULL)",
-                ];
+                const gradeConditions = ['g.scholar_id IN (?)'];
                 const gradeValues = [scholarIds];
                 if (earliestTaskCreatedAt) {
                     gradeConditions.push('g.created_at >= ?');
@@ -677,7 +680,7 @@ exports.getSubmissionRecords = async (req, res) => {
             requirement: labels[row.submission_type] || row.submission_type,
             submissionType: row.submission_type,
             submittedAt: row.submitted_at,
-            status: String(row.status || 'pending').toLowerCase(),
+            status: 'submitted',
             qualityStatus: row.quality_status || null,
             filePath: row.file_path || row.generated_pdf_path || row.report_card_path || row.cor_path || row.media_path || null,
         }));
@@ -726,13 +729,9 @@ exports.getSubmissionRecords = async (req, res) => {
                     .sort((a, b) => dateTimeValue(b.submittedAt).localeCompare(dateTimeValue(a.submittedAt)));
                 if (matchingSubmissions.length) {
                     const latestSubmission = matchingSubmissions[0];
-                    const accepted = ['approved', 'accepted', 'archived'].includes(latestSubmission.status);
-                    if (accepted || Number(task.is_due) === 1) {
-                        reportRecords.push({ ...latestSubmission, period });
-                    }
+                    reportRecords.push({ ...latestSubmission, period, status: 'submitted' });
                     continue;
                 }
-                if (Number(task.is_due) !== 1) continue;
 
                 missingRecords.push({
                     id: `missing-${scholar.scholar_id}-${task.id}`,
@@ -743,7 +742,7 @@ exports.getSubmissionRecords = async (req, res) => {
                     submissionType: keyType,
                     submittedAt: null,
                     period,
-                    status: 'not-submitted',
+                    status: Number(task.is_due) === 1 ? 'not-submitted' : 'pending',
                     qualityStatus: null,
                     filePath: null,
                     isMissing: true,
@@ -945,7 +944,8 @@ exports.getTaskComplianceSummary = async (req, res) => {
                 scholarValues
             ),
             db.promise().query(
-                `SELECT id, title, type, due_date, created_at, target_year_levels
+                `SELECT id, title, type, due_date, created_at, target_year_levels,
+                        DATE_FORMAT(CURRENT_DATE(), '%Y-%m-%d') AS today_date
                  FROM tasks
                  ORDER BY due_date ASC, id ASC`
             ),
@@ -981,16 +981,20 @@ exports.getTaskComplianceSummary = async (req, res) => {
                 targetLevels: parseLevels(task.target_year_levels).map(normalizeYearLevel),
             }))
             .filter(task => task.submissionTypes);
-        const monthlyLetterTasks = supportedTasks
-            .filter(task => String(task.type || '').trim().toLowerCase() === 'monthly report')
-            .sort((a, b) => (
-                (b.createdAt ?? Number.NEGATIVE_INFINITY) - (a.createdAt ?? Number.NEGATIVE_INFINITY)
-                || Number(b.id) - Number(a.id)
-            ));
-        const tasksToSummarize = [
-            ...supportedTasks.filter(task => String(task.type || '').trim().toLowerCase() !== 'monthly report'),
-            ...(monthlyLetterTasks.length ? [monthlyLetterTasks[0]] : []),
-        ].sort((a, b) => (
+        const latestTaskByType = new Map();
+        supportedTasks.forEach(task => {
+            const type = String(task.type || '').trim().toLowerCase();
+            const current = latestTaskByType.get(type);
+            if (!current
+                || (task.createdAt ?? Number.NEGATIVE_INFINITY) > (current.createdAt ?? Number.NEGATIVE_INFINITY)
+                || (
+                    (task.createdAt ?? Number.NEGATIVE_INFINITY) === (current.createdAt ?? Number.NEGATIVE_INFINITY)
+                    && Number(task.id) > Number(current.id)
+                )) {
+                latestTaskByType.set(type, task);
+            }
+        });
+        const tasksToSummarize = [...latestTaskByType.values()].sort((a, b) => (
             (timestamp(a.due_date) ?? Number.NEGATIVE_INFINITY) - (timestamp(b.due_date) ?? Number.NEGATIVE_INFINITY)
             || Number(a.id) - Number(b.id)
         ));
@@ -1047,19 +1051,25 @@ exports.getTaskComplianceSummary = async (req, res) => {
             latestByTask.set(assignedTask.id, latestForTask);
         });
 
-        const acceptedStatuses = new Set(['approved', 'accepted', 'archived']);
-        const pendingStatuses = new Set(['pending', 'under_review', 'under review']);
+        const today = tasksToSummarize.find(task => task.today_date)?.today_date
+            || new Date().toISOString().slice(0, 10);
+        const dateKey = value => {
+            if (!value) return null;
+            const raw = value instanceof Date ? value.toISOString().slice(0, 10) : String(value).trim().slice(0, 10);
+            return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : null;
+        };
         return res.json(tasksToSummarize.map(task => {
             const assignedScholars = task.targetLevels.length
                 ? scholars.filter(scholar => task.targetLevels.includes(normalizeYearLevel(scholar.year_level)))
                 : scholars;
             const latestForTask = latestByTask.get(task.id) || new Map();
             const counts = { submitted: 0, pending: 0, notSubmitted: 0 };
+            const dueDate = dateKey(task.due_date);
+            const deadlinePassed = dueDate !== null && dueDate < today;
             assignedScholars.forEach(scholar => {
-                const status = String(latestForTask.get(scholar.scholar_id)?.status || '').trim().toLowerCase();
-                if (acceptedStatuses.has(status)) counts.submitted += 1;
-                else if (pendingStatuses.has(status)) counts.pending += 1;
-                else counts.notSubmitted += 1;
+                if (latestForTask.has(scholar.scholar_id)) counts.submitted += 1;
+                else if (deadlinePassed) counts.notSubmitted += 1;
+                else counts.pending += 1;
             });
             return {
                 task_id: task.id,

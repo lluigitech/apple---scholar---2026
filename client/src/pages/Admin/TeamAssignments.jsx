@@ -555,7 +555,9 @@ const OfficerGroupsPanel = ({ onStats }) => {
                   <div>
                     <p style={{ ...display, fontSize: '1.1rem', fontWeight: 700, color: INK }}>{selected.full_name}</p>
                     <p style={{ ...body, fontSize: '0.76rem', color: MUTED, marginTop: 2 }}>
-                      {editing ? 'Choose the groups this officer should access.' : 'Viewing current group access.'}
+                      {editing
+                        ? 'Choose the groups that control this officer’s duty access.'
+                        : 'Duty access follows this officer’s assigned groups.'}
                     </p>
                   </div>
                 </div>
@@ -787,7 +789,7 @@ const TeamAssignments = () => {
 
         <AdminPageHeader
           title="Access Control"
-          description="Control scholar visibility by year level and group assignment for Officers."
+          description="Assign year levels to control scholar visibility, and scholar groups to control officer duty access."
           className="mb-6"
         />
 

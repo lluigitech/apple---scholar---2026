@@ -19,7 +19,7 @@ export default function OfficerNotifications({ loading, pending, pendingReviews 
   const [open, setOpen] = useState(false);
   const notifications = [
     preferences.new_submissions !== false && pending > 0 && { key: 'new-submissions', label: `${pending} new submission${pending === 1 ? '' : 's'}`, path: '/officer/validation', icon: Clock, color: AMBER, bg: `${AMBER}16` },
-    preferences.pending_reviews !== false && pendingReviews > 0 && { key: 'pending-reviews', label: `${pendingReviews} submission${pendingReviews === 1 ? '' : 's'} under review`, path: '/officer/validation', icon: Clock, color: AMBER, bg: `${AMBER}16` },
+    preferences.pending_reviews !== false && pendingReviews > 0 && { key: 'pending-reviews', label: `${pendingReviews} submission${pendingReviews === 1 ? '' : 's'} with pending status`, path: '/officer/validation', icon: Clock, color: AMBER, bg: `${AMBER}16` },
     ...(preferences.deadlines === false ? [] : deadlines.map(reminder => {
       const dueText = reminder.days_remaining === 0
         ? 'Due today'

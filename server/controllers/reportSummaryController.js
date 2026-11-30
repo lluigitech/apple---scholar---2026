@@ -50,6 +50,7 @@ const exportReportSummaryPdf = async (req, res) => {
       sentiment: row?.sentiment ? String(row.sentiment) : '',
       period: row?.period ? String(row.period) : '',
       reviewStatus: row?.reviewStatus ? String(row.reviewStatus) : '',
+      status: row?.status ? String(row.status) : '',
       submissionTypes: Array.isArray(row?.submissionTypes) ? row.submissionTypes.map(String) : [],
       riskStatus: row?.riskStatus ? String(row.riskStatus) : '',
       submitted: Number(row?.submitted || 0),

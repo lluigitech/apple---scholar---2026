@@ -49,6 +49,8 @@ const saveStoredTasks = (storageKey, tasks) => {
 };
 
 const BOARD_TASK_TYPES = ['Monthly Report', 'Report Card', 'COR Upload', 'Other Documents'];
+const normalizeTaskType = (type) => String(type || '').trim().toLowerCase();
+const canonicalTaskType = (type) => BOARD_TASK_TYPES.find((taskType) => normalizeTaskType(taskType) === normalizeTaskType(type)) || type;
 const normalizeYearLevel = (value) => {
   const normalized = String(value || '').trim().toLowerCase().replace(/_/g, ' ');
   const aliases = {
@@ -87,62 +89,57 @@ const scholarsForTask = (scholars, task) => {
   return scholars.filter(scholar => normalizedTargets.includes(normalizeYearLevel(scholar.year_level)));
 };
 
-const isBoardTaskType = (type) => BOARD_TASK_TYPES.includes(type);
+const isBoardTaskType = (type) => BOARD_TASK_TYPES.some((taskType) => normalizeTaskType(taskType) === normalizeTaskType(type));
 
 const getTaskKeyForType = (type) => {
-  switch (type) {
-    case 'Monthly Report':
+  switch (normalizeTaskType(type)) {
+    case 'monthly report':
       return 'monthly_letters';
-    case 'Report Card':
+    case 'report card':
       return 'report_cards';
-    case 'COR Upload':
+    case 'cor upload':
       return 'cors';
-    case 'Other Documents':
+    case 'other documents':
       return 'other_documents';
     default:
       return 'other_documents';
   }
 };
 
-const getLatestItemForTask = (scholar, type, task) => {
-  if (!scholar || !task) return null;
-  const key = getTaskKeyForType(type);
+const getTaskItemsForScholar = (scholar, type) => {
+  if (!scholar) return [];
+  const keys = normalizeTaskType(type) === 'report card'
+    ? ['report_cards', 'grades']
+    : [getTaskKeyForType(type)];
+  return keys.flatMap((key) => (Array.isArray(scholar[key]) ? scholar[key] : []));
+};
+
+const getItemsForTask = (scholar, type, task) => {
+  if (!scholar || !task) return [];
   const createdAt = new Date(task.createdAt || 0).getTime();
-  const items = (Array.isArray(scholar[key]) ? scholar[key] : []).filter((item) => {
+  return getTaskItemsForScholar(scholar, type).filter((item) => {
     const submittedAt = new Date(item.submitted_at || 0).getTime();
-    return !task.createdAt || Number.isNaN(createdAt) || submittedAt >= createdAt;
+    return !task.createdAt || Number.isNaN(createdAt) || (!Number.isNaN(submittedAt) && submittedAt >= createdAt);
   });
+};
+
+const getLatestItemForTask = (scholar, type, task) => {
+  const items = getItemsForTask(scholar, type, task);
   if (items.length === 0) return null;
   return items.slice().sort((a, b) => new Date(b.submitted_at || 0) - new Date(a.submitted_at || 0))[0];
 };
 
-// A scholar only counts toward "submitted" progress once their LATEST
-// submission for that task type has actually been Accepted by the officer.
-// While it's still under review (pending) or was sent back (rejected), it
-// does not count yet - this is what makes the progress bar/count actually
-// move when an officer clicks Accept, instead of counting the moment a
-// scholar merely uploads something.
-const isApprovedForScholar = (scholar, type, task) => {
-  const latest = getLatestItemForTask(scholar, type, task);
-  return !!latest && latest.status === 'approved';
-};
-
-// Human-readable status for a scholar's latest submission of a given type,
-// used in the submission breakdown.
 const getLatestStatusInfo = (scholar, type, task) => {
   const latest = getLatestItemForTask(scholar, type, task);
-  if (!latest) return { key: 'none', label: 'Not submitted yet' };
-  if (latest.status === 'approved') return { key: 'approved', label: 'Accepted' };
-  if (latest.status === 'rejected') return { key: 'rejected', label: 'Returned for Revision' };
-  return { key: 'pending', label: 'Under Review' };
+  if (latest) return { key: 'submitted', label: 'Submitted' };
+  if (isPastDue(task?.dueDate)) return { key: 'not-submitted', label: 'Not Submitted' };
+  return { key: 'pending', label: 'Pending' };
 };
 
 const STATUS_BADGE = {
-  approved: { bg: `${SUCCESS}18`, text: SUCCESS },
-  rejected: { bg: `${DANGER}18`, text: DANGER },
+  submitted: { bg: `${SUCCESS}18`, text: SUCCESS },
   pending: { bg: `${WARNING}18`, text: WARNING },
-  none: { bg: BG, text: MUTED },
-  done: { bg: `${SUCCESS}18`, text: SUCCESS },
+  'not-submitted': { bg: `${DANGER}18`, text: DANGER },
 };
 
 const isPastDue = (dueDate) => {
@@ -186,6 +183,35 @@ const classifyTask = (task) => {
   const isComplete = task.total > 0 && task.submitted >= task.total;
   if (isComplete) return 'done';
   return isPastDue(task.dueDate) ? 'closed' : 'pending';
+};
+
+const latestTaskPerType = (tasks) => {
+  const latestByType = new Map();
+  tasks.forEach((task) => {
+    const type = normalizeTaskType(task.type);
+    if (!type) return;
+    const current = latestByType.get(type);
+    const createdAt = task.createdAt ? new Date(task.createdAt).getTime() : Number.NEGATIVE_INFINITY;
+    const currentCreatedAt = current?.createdAt ? new Date(current.createdAt).getTime() : Number.NEGATIVE_INFINITY;
+    const taskTimestamp = Number.isFinite(createdAt) ? createdAt : Number.NEGATIVE_INFINITY;
+    const currentTimestamp = Number.isFinite(currentCreatedAt) ? currentCreatedAt : Number.NEGATIVE_INFINITY;
+    const taskId = Number(String(task.id).replace(/^portal-/, '')) || 0;
+    const currentTaskId = current ? Number(String(current.id).replace(/^portal-/, '')) || 0 : 0;
+    if (!current
+      || taskTimestamp > currentTimestamp
+      || (
+        taskTimestamp === currentTimestamp
+        && taskId > currentTaskId
+      )) {
+      latestByType.set(type, task);
+    }
+  });
+  return [...latestByType.values()].sort((a, b) => {
+    const aDue = a.dueDate ? new Date(a.dueDate).getTime() : Number.POSITIVE_INFINITY;
+    const bDue = b.dueDate ? new Date(b.dueDate).getTime() : Number.POSITIVE_INFINITY;
+    return (Number.isFinite(aDue) ? aDue : Number.POSITIVE_INFINITY)
+      - (Number.isFinite(bDue) ? bDue : Number.POSITIVE_INFINITY);
+  });
 };
 
 const TASK_STATUS_META = {
@@ -319,7 +345,7 @@ const controlStyle = { ...body, fontSize: '0.82rem', color: INK, background: SUR
 const TaskAssignmentBoard = ({ title, subtitle, role, storageKey }) => {
   // NOTE: `canManageTasks` is still accepted by this component's props, but no
   // edit/delete handlers exist in it, so no Edit/Delete controls are rendered.
-  const [tasks, setTasks] = useState(() => getStoredTasks(storageKey) || []);
+  const [tasks, setTasks] = useState(() => latestTaskPerType(getStoredTasks(storageKey) || []));
   const [scholarData, setScholarData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showViewModal, setShowViewModal] = useState(false);
@@ -358,19 +384,20 @@ const TaskAssignmentBoard = ({ title, subtitle, role, storageKey }) => {
         console.warn('Failed to fetch portal tasks, falling back to local storage');
       }
 
-      // Map server tasks to board shape and compute submitted counts.
-      // "submitted" here means the scholar's LATEST submission for this
-      // task type has been Accepted by the officer - see isApprovedForScholar.
+      // Map server tasks to board shape and count any file on record as submitted.
       const mapped = Array.isArray(portal)
         ? portal
             .filter((t) => isBoardTaskType(t.type))
             .map((t) => {
               const eligibleScholars = scholarsForTask(scholars, t);
-              const submitted = eligibleScholars.filter((s) => isApprovedForScholar(s, t.type, t)).length;
+              const submitted = eligibleScholars.filter((s) => getLatestItemForTask(s, t.type, {
+                ...t,
+                createdAt: t.created_at || t.createdAt,
+              })).length;
               return {
                 id: `portal-${t.id}`,
                 title: t.title,
-                type: t.type,
+                type: canonicalTaskType(t.type),
                 dueDate: t.due_date || '',
                 recurring: t.recurring || 'None',
                 createdByName: t.created_by_name || t.created_by || 'System',
@@ -399,13 +426,13 @@ const TaskAssignmentBoard = ({ title, subtitle, role, storageKey }) => {
         : [];
 
       const final = Array.from(new Map([...mapped, ...manualStored].map((task) => [task.id, task])).values());
-      setTasks(final);
+      setTasks(latestTaskPerType(final));
       // keep local copy for offline use
       saveStoredTasks(storageKey, final);
     } catch (error) {
       console.error('Task board load error', error);
       const storedTasks = getStoredTasks(storageKey) || [];
-      setTasks(storedTasks);
+      setTasks(latestTaskPerType(storedTasks));
     } finally {
       setLoading(false);
     }
@@ -559,13 +586,7 @@ const TaskAssignmentBoard = ({ title, subtitle, role, storageKey }) => {
 
   const openViewModal = (task) => {
     const rows = scholarsForTask(scholarData, task).map((scholar) => {
-      const key = getTaskKeyForType(task.type);
-      const items = Array.isArray(scholar[key])
-        ? scholar[key].filter((item) => {
-            if (!task.createdAt) return true;
-            return new Date(item.submitted_at || 0).getTime() >= new Date(task.createdAt).getTime();
-          })
-        : [];
+      const items = getItemsForTask(scholar, task.type, task);
       const latest = getLatestItemForTask(scholar, task.type, task);
       const statusInfo = getLatestStatusInfo(scholar, task.type, task);
 
@@ -576,14 +597,11 @@ const TaskAssignmentBoard = ({ title, subtitle, role, storageKey }) => {
         statusKey: statusInfo.key,
         statusLabel: statusInfo.label,
         latestSubmittedAt: latest?.submitted_at || null,
-        staffComment: statusInfo.key === 'rejected' ? (latest?.staff_comment || null) : null,
       };
     }).sort((a, b) => Number(b.count) - Number(a.count));
 
-    const completedRows = rows.filter((row) => row.statusKey === 'approved');
     const selected = {
       ...task,
-      completedCount: completedRows.length,
       isPastDue: isPastDue(task.dueDate),
     };
 
@@ -593,7 +611,9 @@ const TaskAssignmentBoard = ({ title, subtitle, role, storageKey }) => {
   };
 
   const detailsOpen = showViewModal && !!selectedTask;
-  const approvedRowCount = viewRows.filter((row) => row.statusKey === 'approved').length;
+  const submittedRowCount = viewRows.filter((row) => row.statusKey === 'submitted').length;
+  const pendingRowCount = viewRows.filter((row) => row.statusKey === 'pending').length;
+  const notSubmittedRowCount = viewRows.filter((row) => row.statusKey === 'not-submitted').length;
   const totalSubmissionCount = viewRows.reduce((sum, row) => sum + Number(row.count || 0), 0);
 
   const thStyle = { ...body, fontSize: '0.72rem', fontWeight: 700, color: MUTED, padding: '11px 14px', textAlign: 'left', background: BG, borderBottom: `1px solid ${BORDER}`, whiteSpace: 'nowrap' };
@@ -652,8 +672,8 @@ const TaskAssignmentBoard = ({ title, subtitle, role, storageKey }) => {
                 {BOARD_TASK_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
               </select>
             </FilterField>
-            <FilterField label="Status" style={{ flex: '0 1 180px' }}>
-              <select className="ta-input" style={controlStyle} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Status">
+            <FilterField label="Task status" style={{ flex: '0 1 180px' }}>
+              <select className="ta-input" style={controlStyle} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Task status">
                 <option value="all">All Statuses</option>
                 <option value="pending">In Progress</option>
                 <option value="closed">Closed</option>
@@ -698,7 +718,7 @@ const TaskAssignmentBoard = ({ title, subtitle, role, storageKey }) => {
                   <ClipboardList size={21} style={{ color: GOLD }} />
                 </span>
                 <p style={{ ...display, fontSize: '1.05rem', fontWeight: 700, color: INK }}>No tasks available</p>
-                <p style={{ ...body, fontSize: '0.8rem', color: MUTED, marginTop: 4, maxWidth: 340 }}>No tasks are currently assigned. Progress is calculated from actual accepted uploads.</p>
+                <p style={{ ...body, fontSize: '0.8rem', color: MUTED, marginTop: 4, maxWidth: 340 }}>No tasks are currently assigned. Progress counts any matching submission on record.</p>
               </div>
             ) : filteredTasks.length === 0 ? (
               <div className="flex flex-col items-center justify-center text-center" style={{ padding: '48px 20px' }}>
@@ -715,7 +735,7 @@ const TaskAssignmentBoard = ({ title, subtitle, role, storageKey }) => {
                         <th style={thStyle}>Type</th>
                         <th style={thStyle}>Assigned Year Levels</th>
                         <th style={thStyle}>Deadline</th>
-                        <th style={thStyle}>Status</th>
+                        <th style={thStyle}>Task Status</th>
                         <th style={thStyle}>Progress</th>
                         <th style={thStyle}>Actions</th>
                       </tr>
@@ -839,7 +859,7 @@ const TaskAssignmentBoard = ({ title, subtitle, role, storageKey }) => {
 
                     <div className="mt-4">
                       <div className="flex items-center justify-between mb-1.5">
-                        <span style={{ ...body, fontSize: '0.72rem', fontWeight: 600, color: MUTED }}>Progress (accepted)</span>
+                        <span style={{ ...body, fontSize: '0.72rem', fontWeight: 600, color: MUTED }}>Submission progress</span>
                         <span style={{ ...mono, fontSize: '0.74rem', fontWeight: 700, color: INK }}>{selectedTask.submitted}/{selectedTask.total} ({percentage}%)</span>
                       </div>
                       <ProgressBar submitted={selectedTask.submitted} total={selectedTask.total} height={7} />
@@ -856,16 +876,16 @@ const TaskAssignmentBoard = ({ title, subtitle, role, storageKey }) => {
                     </div>
 
                     <div className="mt-5 pt-4" style={{ borderTop: `1px solid ${BORDER}` }}>
-                      <p style={{ ...body, fontSize: '0.78rem', fontWeight: 700, color: INK, marginBottom: 10 }}>Submitted Scholars</p>
+                      <p style={{ ...body, fontSize: '0.78rem', fontWeight: 700, color: INK, marginBottom: 10 }}>Scholar Submission Status</p>
                       {viewRows.length === 0 ? (
                         <div className="p-4 rounded-xl" style={{ background: BG, color: MUTED, ...body, fontSize: '0.8rem' }}>No scholar submission data is available yet.</div>
                       ) : (
                         <div className="flex flex-col gap-2.5">
                           <div className="px-3.5 py-2.5 rounded-xl" style={{ background: `${SUCCESS}14`, color: SUCCESS, ...body, fontSize: '0.78rem', fontWeight: 700 }}>
-                            {approvedRowCount} scholar{approvedRowCount === 1 ? '' : 's'} complied.
+                            {submittedRowCount} submitted · {pendingRowCount} pending · {notSubmittedRowCount} not submitted
                           </div>
                           {viewRows.map((row) => {
-                            const badge = STATUS_BADGE[row.statusKey] || STATUS_BADGE.none;
+                          const badge = STATUS_BADGE[row.statusKey] || STATUS_BADGE.pending;
                             return (
                               <div key={row.scholar_id} className="p-3.5 rounded-xl" style={{ background: BG }}>
                                 <div className="flex items-start justify-between gap-3">
@@ -877,9 +897,6 @@ const TaskAssignmentBoard = ({ title, subtitle, role, storageKey }) => {
                                 </div>
                                 {row.latestSubmittedAt && (
                                   <p style={{ ...mono, fontSize: '0.66rem', color: MUTED, marginTop: 5 }}>Latest: {new Date(row.latestSubmittedAt).toLocaleString()}</p>
-                                )}
-                                {row.staffComment && (
-                                  <p style={{ ...body, fontSize: '0.74rem', fontStyle: 'italic', color: MUTED, marginTop: 5 }}>Officer feedback: "{row.staffComment}"</p>
                                 )}
                               </div>
                             );

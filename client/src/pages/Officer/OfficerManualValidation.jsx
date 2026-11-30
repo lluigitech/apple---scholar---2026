@@ -3,12 +3,11 @@ import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import {
   Search, CheckCircle2, XCircle, Clock, FileText, GraduationCap,
-  School, FolderOpen, Download, Eye, Users, AlarmClock,
+  School, FolderOpen, Download, Eye,
 } from 'lucide-react';
 
 // Reusing your existing shared components instead of duplicating them
 import FilePreviewModal from '../../components/Officer/ManualValidation/FilePreviewModal';
-import ReviewModal from '../../components/Officer/ManualValidation/ReviewModal';
 import { fileKind } from '../../utils/submissionHelpers';
 import { formatYearLevelLabel } from '../../utils/yearLevelLabels';
 import { readOfficerWorkPreferences } from '../../utils/officerWorkPreferences';
@@ -49,7 +48,6 @@ const MUTED = '#8A7A68';
 const PAPER = '#FCF9F4';     // row hover / quiet surface
 
 const SHADOW_CARD = '0 1px 2px rgba(36,21,18,0.05), 0 6px 18px -12px rgba(109,33,64,0.18)';
-const SHADOW_LIFT = '0 6px 16px rgba(36,21,18,0.08), 0 18px 40px -18px rgba(109,33,64,0.30)';
 const RADIUS = 16;
 const RADIUS_SM = 12;
 
@@ -62,33 +60,24 @@ const authHeader = () => {
   return { Authorization: `Bearer ${token}` };
 };
 
-// ── Status mapping (existing statuses; returned / under_review shown explicitly) ──
+// ── Status mapping for task submission state ───────────────────
 const SEAL_MAP = {
-  approved:     { label: 'Approved',     color: SUCCESS },
-  passed:       { label: 'Passed',       color: SUCCESS },
-  failed:       { label: 'Failed',       color: DANGER },
-  pending:      { label: 'Pending',      color: WARNING },
-  under_review: { label: 'Under Review', color: WARNING },
-  returned:     { label: 'Returned',     color: GOLD },
+  submitted: { label: 'Submitted', color: SUCCESS },
 };
-const PENDING_STATUSES = ['pending', 'under_review'];
 const statusKeyOf = item => {
   const status = String(item?.status || 'pending').trim().toLowerCase();
   return ['rejected', 'needs_revision', 'needs-revision', 'needs revision'].includes(status)
     ? 'returned'
     : status;
 };
-const isPending = item => PENDING_STATUSES.includes(statusKeyOf(item));
 
 const StatusPill = ({ status }) => {
-  const key = statusKeyOf({ status });
-  const s = SEAL_MAP[key] || SEAL_MAP.pending;
-  const Icon = key === 'approved' || key === 'passed' ? CheckCircle2
-    : key === 'rejected' || key === 'failed' ? XCircle : Clock;
+  const rawStatus = String(status || 'pending').trim().toLowerCase();
+  const s = SEAL_MAP[rawStatus] || SEAL_MAP.submitted;
   return (
     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full whitespace-nowrap"
       style={{ ...sans, fontSize: '0.68rem', fontWeight: 700, color: s.color, background: `${s.color}14`, border: `1px solid ${s.color}35` }}>
-      <Icon size={12} strokeWidth={2.4} />{s.label}
+      <CheckCircle2 size={12} strokeWidth={2.4} />{s.label}
     </span>
   );
 };
@@ -165,9 +154,9 @@ const YearChip = ({ group, selected, onSelect }) => {
         <div style={{ height: '100%', width: `${group.percentage}%`, background: barColor, borderRadius: 999 }} />
       </div>
       <p style={{ ...sans, fontSize: '0.76rem', color: MUTED, marginTop: 8 }}>
-        <span style={{ ...mono, fontWeight: 600, color: INK }}>{group.submitted}/{group.total}</span> scholars submitted
+        <span style={{ ...mono, fontWeight: 600, color: INK }}>{group.submitted}/{group.total}</span> scholars with submissions
       </p>
-      <div className="grid grid-cols-4 gap-1.5" style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${BORDER}` }}>
+      <div className="grid grid-cols-2 gap-2" style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${BORDER}` }}>
         {[
           { key: 'letters', label: 'Monthly' },
           { key: 'grades', label: 'Grades' },
@@ -180,19 +169,9 @@ const YearChip = ({ group, selected, onSelect }) => {
           </div>
         ))}
       </div>
-      <p style={{ ...sans, fontSize: '0.72rem', fontWeight: 600, color: group.pending ? WARNING : MUTED, marginTop: 10 }}>
-        {group.pending ? `${group.pending} pending record${group.pending !== 1 ? 's' : ''}` : 'No pending records'}
-      </p>
     </button>
   );
 };
-
-const FILTERS = [
-  { key: 'all', label: 'All' },
-  { key: 'pending', label: 'Pending' },
-  { key: 'approved', label: 'Approved' },
-  { key: 'returned', label: 'Returned' },
-];
 
 const CATEGORIES = [
   { key: 'letters', label: 'Monthly Letters', icon: FileText },
@@ -253,17 +232,22 @@ const FilterField = ({ label, children, style }) => (
 
 // ── Per-category row description (real fields only) ───────────
 const describeEntry = (category, scholar, item, resolveFile) => {
-  let typeLabel = 'Document';
-  let docLabel = 'Document';
-  let extras = [];
-  let previewPath = null;
+  let typeLabel;
+  let docLabel;
+  const extras = [];
+  let previewPath;
 
   if (category === 'letters') {
-    const submitted = new Date(item.submitted_at);
+    const submitted = item.submitted_at ? new Date(item.submitted_at) : null;
+    const validDate = submitted && !Number.isNaN(submitted.getTime());
     typeLabel = 'Monthly Letter';
-    docLabel = `MonthlyLetter_${submitted.toLocaleDateString('en-US', { month: 'short' })}${submitted.getFullYear()}.pdf`;
+    docLabel = validDate
+      ? `MonthlyLetter_${submitted.toLocaleDateString('en-US', { month: 'short' })}${submitted.getFullYear()}.pdf`
+      : 'Monthly Letter';
     previewPath = item.generated_pdf_path;
-    if (Number.isFinite(Number(item.quality_score))) extras.push({ text: `Quality ${Math.round(item.quality_score)}`, color: SUCCESS });
+    if (item.quality_score !== null && item.quality_score !== undefined && item.quality_score !== '' && Number.isFinite(Number(item.quality_score))) {
+      extras.push({ text: `Quality ${Math.round(item.quality_score)}`, color: SUCCESS });
+    }
     if (item.sentiment_label) extras.push({ text: item.sentiment_label, color: item.sentiment_label.includes('Negative') ? DANGER : SUCCESS });
   } else if (category === 'grades') {
     typeLabel = 'Grades';
@@ -284,14 +268,14 @@ const describeEntry = (category, scholar, item, resolveFile) => {
   return {
     typeLabel, docLabel, extras, previewPath, url,
     dateText: fmtDate(item.submitted_at),
-    status: statusKeyOf(item),
+    status: 'submitted',
     yearLabel: formatYearLevelLabel(normalizeYearLevelKey(scholar.year_level)),
   };
 };
 
-const Avatar = ({ name, id, selected }) => (
+const Avatar = ({ name, id }) => (
   <span className="flex items-center justify-center flex-shrink-0 rounded-full"
-    style={{ width: 34, height: 34, background: selected ? MAROON : '#F3E7EC', color: selected ? '#fff' : MAROON, ...serif, fontWeight: 700, fontSize: '0.8rem' }}>
+    style={{ width: 34, height: 34, background: '#F3E7EC', color: MAROON, ...serif, fontWeight: 700, fontSize: '0.8rem' }}>
     {(name || id || '?').charAt(0).toUpperCase()}
   </span>
 );
@@ -300,11 +284,11 @@ const ActionButtons = ({ category, item, d, onPreview, onViewLetter, pdfBusy }) 
   <div className="flex items-center gap-1.5 flex-wrap" onClick={e => e.stopPropagation()}>
     {d.url ? (
       <>
-        <button onClick={() => onPreview(d.previewPath, d.docLabel)} aria-label={`${category === 'letters' ? 'View' : 'Open'} ${d.docLabel}`}
+        <button onClick={() => onPreview(d.previewPath, d.docLabel)} aria-label={`View ${d.docLabel}`}
           disabled={pdfBusy}
           className="flex items-center gap-1 px-2.5 py-1.5 rounded-full transition-opacity hover:opacity-80 disabled:opacity-50"
           style={{ ...sans, fontSize: '0.68rem', fontWeight: 700, color: MAROON, background: SURFACE, border: `1px solid ${BORDER}`, cursor: 'pointer' }}>
-          <Eye size={12} /> {pdfBusy ? 'Loading…' : category === 'letters' ? 'View' : 'Open'}
+          <Eye size={12} /> {pdfBusy ? 'Loading…' : 'View'}
         </button>
         {category !== 'letters' && (
           <a href={d.url} download aria-label={`Download ${d.docLabel}`}
@@ -327,16 +311,6 @@ const ActionButtons = ({ category, item, d, onPreview, onViewLetter, pdfBusy }) 
   </div>
 );
 
-const SelectBox = ({ selected, onToggle, label }) => (
-  <button onClick={e => { e.stopPropagation(); onToggle(); }} role="checkbox" aria-checked={selected} aria-label={label}
-    className="flex items-center justify-center flex-shrink-0"
-    style={{ width: 18, height: 18, borderRadius: 5, cursor: 'pointer', border: `1.5px solid ${selected ? MAROON : BORDER}`, background: selected ? MAROON : '#fff', padding: 0 }}>
-    {selected && (
-      <svg width="10" height="8" viewBox="0 0 10 8" fill="none"><path d="M1 4L3.5 6.5L9 1" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
-    )}
-  </button>
-);
-
 // ────────────────────────────────────────────────────────────
 // Main page
 // ────────────────────────────────────────────────────────────
@@ -344,44 +318,37 @@ const OfficerManualValidation = () => {
   const navigate = useNavigate();
   const [scholars, setScholars] = useState([]);
   const [assignedYearLevels, setAssignedYearLevels] = useState([]);
+  const [taskCompliance, setTaskCompliance] = useState([]);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
   const [authFailure, setAuthFailure] = useState(false);
   const [search, setSearch] = useState('');
   const [workPreferences] = useState(readOfficerWorkPreferences);
-  const [activeFilter, setActiveFilter] = useState(() => workPreferences.reviewStatus);
-  const [busyId, setBusyId] = useState(null);
-
   const [selectedYearLevel, setSelectedYearLevel] = useState(null);
   const [activeCategory, setActiveCategory] = useState('letters');
   const [academicYear, setAcademicYear] = useState('all');
   const [semester, setSemester] = useState('all');
-  const [selectedEntry, setSelectedEntry] = useState(null); // { scholar, item }
   const [page, setPage] = useState(1);
-
-  const [modal, setModal] = useState(null);
-  const [decision, setDecision] = useState('rejected');
-  const [feedback, setFeedback] = useState('');
-  const [saving, setSaving] = useState(false);
 
   const [filePreview, setFilePreview] = useState(null);
   const [generatingPdfId, setGeneratingPdfId] = useState(null);
   const [letterViewError, setLetterViewError] = useState('');
-
   const fetchData = useCallback(async () => {
     try {
       setLoading(true);
       setFetchError('');
       setAuthFailure(false);
-      const [scholarsRes, assignmentsRes] = await Promise.all([
+      const [scholarsRes, assignmentsRes, complianceRes] = await Promise.all([
         axios.get(`${API}/submission/scholar-view`, { headers: authHeader() }),
         axios.get(`${API}/officer/assigned-year-levels`, { headers: authHeader() }),
+        axios.get(`${API}/officer/reports/task-compliance`, { headers: authHeader() }),
       ]);
-      if (!Array.isArray(scholarsRes.data) || !Array.isArray(assignmentsRes.data)) {
-        throw new Error('The live scholar or assignment API returned an unexpected response.');
+      if (!Array.isArray(scholarsRes.data) || !Array.isArray(assignmentsRes.data) || !Array.isArray(complianceRes.data)) {
+        throw new Error('The live scholar, assignment, or task compliance API returned an unexpected response.');
       }
       setScholars(scholarsRes.data);
       setAssignedYearLevels(assignmentsRes.data);
+      setTaskCompliance(complianceRes.data);
     } catch (e) {
       console.error('Error fetching scholar view:', e);
       const responseMessage = e.response?.data?.message || e.response?.data?.error;
@@ -408,12 +375,11 @@ const OfficerManualValidation = () => {
   const scholarStats = useMemo(() => scholars.map(s => {
     const visibleLetters = getVisibleMonthlyLetters(s.monthly_letters);
     const flatItems = [...visibleLetters, ...s.grades, ...s.report_cards, ...s.cors, ...s.other_documents];
-    const pendingCount = flatItems.filter(isPending).length;
     const allDates = flatItems.map(x => x.submitted_at).filter(Boolean);
     const lastSubmittedAt = allDates.length
       ? new Date(Math.max(...allDates.map(d => new Date(d).getTime())))
       : null;
-    return { ...s, pendingCount, lastSubmittedAt };
+    return { ...s, lastSubmittedAt };
   }), [scholars]);
 
   // Year Level Queue — one entry per year level present in this officer's
@@ -441,8 +407,7 @@ const OfficerManualValidation = () => {
         cor: entries.cor.length,
         docs: entries.docs.length,
       };
-      const pending = Object.values(entries).flat().filter(e => isPending(e.item)).length;
-      return { key, label: formatYearLevelLabel(key), total, submitted, percentage, counts, pending };
+      return { key, label: formatYearLevelLabel(key), total, submitted, percentage, counts };
     }).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
   }, [scholarStats, assignedYearLevels]);
 
@@ -454,16 +419,14 @@ const OfficerManualValidation = () => {
   const activeYearGroup = yearLevelGroups.find(g => g.key === effectiveYearLevel) || null;
 
   // Any filter / scope change returns the table to page 1.
-  useEffect(() => { setPage(1); }, [search, activeFilter, academicYear, semester, activeCategory, effectiveYearLevel]);
+  useEffect(() => { setPage(1); }, [search, academicYear, semester, activeCategory, effectiveYearLevel]);
 
   const selectYearLevel = key => {
     setSelectedYearLevel(key);
-    setSelectedEntry(null);
   };
 
   const selectCategory = key => {
     setActiveCategory(key);
-    setSelectedEntry(null);
   };
 
   const scopedScholars = useMemo(() => (
@@ -474,19 +437,12 @@ const OfficerManualValidation = () => {
   // used for the category counts (unaffected by search/status filters).
   const categoryEntriesAll = useMemo(() => buildCategoryEntries(scopedScholars), [scopedScholars]);
 
-  // Page-level summary across ALL assigned scholars (every year level).
-  // Scholars and submitted records are counted separately.
-  const summary = useMemo(() => {
-    const all = Object.values(buildCategoryEntries(scholarStats)).flat();
-    return {
-      scholars: scholarStats.length,
-      yearLevels: yearLevelGroups.filter(g => g.total > 0).length,
-      records: all.length,
-      pending: all.filter(e => isPending(e.item)).length,
-      approved: all.filter(e => ['approved', 'passed'].includes(statusKeyOf(e.item))).length,
-      returned: all.filter(e => statusKeyOf(e.item) === 'returned').length,
-    };
-  }, [scholarStats, yearLevelGroups]);
+  // Aggregate requirement statuses across all assigned tasks and scholars.
+  const summary = useMemo(() => taskCompliance.reduce((totals, task) => ({
+    submitted: totals.submitted + Number(task.submitted || 0),
+    pending: totals.pending + Number(task.pending || 0),
+    notSubmitted: totals.notSubmitted + Number(task.notSubmitted || 0),
+  }), { submitted: 0, pending: 0, notSubmitted: 0 }), [taskCompliance]);
 
   const academicYearOptions = useMemo(() => {
     const set = new Set();
@@ -500,32 +456,19 @@ const OfficerManualValidation = () => {
     return Array.from(set).sort();
   }, [scholarStats]);
 
-  // The active category's entries, further narrowed by search, status,
-  // and (for Grades) AY + Semester.
+  // The active category's entries, narrowed by search and (for Grades) AY + Semester.
   const displayedEntries = useMemo(() => {
     const q = search.trim().toLowerCase();
     let list = categoryEntriesAll[activeCategory] || [];
     if (q) {
       list = list.filter(e => (e.scholar.full_name || '').toLowerCase().includes(q) || (e.scholar.scholar_id || '').toLowerCase().includes(q));
     }
-    if (activeFilter === 'pending') {
-      list = list.filter(e => isPending(e.item));
-    } else if (activeFilter === 'approved') {
-      list = list.filter(e => ['approved', 'passed'].includes(statusKeyOf(e.item)));
-    } else if (activeFilter === 'returned') {
-      list = list.filter(e => statusKeyOf(e.item) === 'returned');
-    }
     if (activeCategory === 'grades') {
       if (academicYear !== 'all') list = list.filter(e => e.item.academic_year === academicYear);
       if (semester !== 'all') list = list.filter(e => e.item.semester === semester);
     }
-    return [...list].sort((a, b) => {
-      const ap = isPending(a.item) ? 0 : 1;
-      const bp = isPending(b.item) ? 0 : 1;
-      if (ap !== bp) return ap - bp;
-      return (a.scholar.full_name || '').localeCompare(b.scholar.full_name || '');
-    });
-  }, [categoryEntriesAll, activeCategory, search, activeFilter, academicYear, semester]);
+    return [...list].sort((a, b) => (a.scholar.full_name || '').localeCompare(b.scholar.full_name || ''));
+  }, [categoryEntriesAll, activeCategory, search, academicYear, semester]);
 
   const pageSize = workPreferences.pageSize;
   const pages = Math.max(1, Math.ceil(displayedEntries.length / pageSize));
@@ -535,93 +478,7 @@ const OfficerManualValidation = () => {
   const rangeFrom = displayedEntries.length ? pageStart + 1 : 0;
   const rangeTo = Math.min(pageStart + pageSize, displayedEntries.length);
 
-  const hasFilters = !!search || activeFilter !== 'all' || academicYear !== 'all' || semester !== 'all';
-
-  const buildMeta = (scholar, item) => (
-    activeCategory === 'grades'
-      ? { ...item, full_name: scholar.full_name, scholar_id: scholar.scholar_id, is_grades: true }
-      : { ...item, full_name: scholar.full_name, scholar_id: scholar.scholar_id }
-  );
-
-  const selectedMeta = selectedEntry ? buildMeta(selectedEntry.scholar, selectedEntry.item) : null;
-  const selectedBusyKey = selectedMeta
-    ? (selectedMeta.is_grades ? `grades-${selectedMeta.scholar_id}-${selectedMeta.semester}-${selectedMeta.academic_year}` : selectedMeta.id)
-    : null;
-  const selectedBusy = selectedBusyKey != null && busyId === selectedBusyKey;
-
-  const handleReview = async (item, status, staff_comment) => {
-    const busyKey = item.is_grades
-      ? `grades-${item.scholar_id}-${item.semester}-${item.academic_year}`
-      : item.id;
-    setBusyId(busyKey);
-    try {
-      if (item.is_grades) {
-        await axios.put(`${API}/submission/grades/review`, {
-          scholar_id: item.scholar_id, semester: item.semester, academic_year: item.academic_year,
-          status, staff_comment,
-        }, { headers: authHeader() });
-      } else {
-        await axios.put(`${API}/submission/review/${item.id}`, { status, staff_comment }, { headers: authHeader() });
-      }
-      await fetchData();
-    } catch (e) {
-      console.error('Review error:', e);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleApproveSelected = async () => {
-    if (!selectedMeta) return;
-    await handleReview(selectedMeta, 'approved', '');
-    setSelectedEntry(null);
-  };
-
-  const handleOpenReject = (item) => {
-    setModal(item);
-    setDecision('rejected');
-    setFeedback('');
-  };
-
-  const submitReview = async () => {
-    if (!modal) return;
-    setSaving(true);
-    try {
-      if (modal.is_grades) {
-        await axios.put(`${API}/submission/grades/review`, {
-          scholar_id: modal.scholar_id, semester: modal.semester, academic_year: modal.academic_year,
-          status: decision, staff_comment: feedback,
-        }, { headers: authHeader() });
-      } else {
-        await axios.put(`${API}/submission/review/${modal.id}`, { status: decision, staff_comment: feedback }, { headers: authHeader() });
-      }
-      setModal(null);
-      setSelectedEntry(null);
-      await fetchData();
-    } catch (e) {
-      console.error('Review error:', e);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleViewLetter = async (submissionId, label) => {
-    setGeneratingPdfId(submissionId);
-    setLetterViewError('');
-    try {
-      const response = await axios.get(`${API}/submission/generate-pdf/${submissionId}?regenerate=1`, { headers: authHeader() });
-      const path = response.data?.path;
-      if (typeof path !== 'string' || !path.trim()) {
-        throw new Error('The server did not return a monthly letter file.');
-      }
-      handlePreview(path, label);
-    } catch (e) {
-      console.error('Error opening monthly letter:', e);
-      setLetterViewError(e.response?.data?.error || e.message || 'Unable to open the monthly letter.');
-    } finally {
-      setGeneratingPdfId(null);
-    }
-  };
+  const hasFilters = !!search || academicYear !== 'all' || semester !== 'all';
 
   // Builds an absolute, directly-loadable URL (and detected kind) for a
   // stored file path — shared by the preview modal and the file list.
@@ -641,11 +498,29 @@ const OfficerManualValidation = () => {
     setFilePreview({ url, kind, label, description });
   };
 
-  const activeCategoryMeta = CATEGORIES.find(c => c.key === activeCategory);
-  const isSelected = (scholar, item) => selectedEntry?.scholar.scholar_id === scholar.scholar_id && selectedEntry?.item === item;
-  const toggleSelect = (scholar, item) => {
-    setSelectedEntry(isSelected(scholar, item) ? null : { scholar, item });
+  const handleViewLetter = async (submissionId, label) => {
+    if (!submissionId) {
+      setLetterViewError('This monthly letter does not have a submission ID.');
+      return;
+    }
+    setGeneratingPdfId(submissionId);
+    setLetterViewError('');
+    try {
+      const response = await axios.get(`${API}/submission/generate-pdf/${submissionId}`, { headers: authHeader() });
+      const path = response.data?.path;
+      if (typeof path !== 'string' || !path.trim()) {
+        throw new Error('The server did not return a monthly letter file.');
+      }
+      handlePreview(path, label);
+    } catch (error) {
+      console.error('Error opening monthly letter:', error);
+      setLetterViewError(error.response?.data?.error || error.message || 'Unable to open the monthly letter.');
+    } finally {
+      setGeneratingPdfId(null);
+    }
   };
+
+  const activeCategoryMeta = CATEGORIES.find(c => c.key === activeCategory);
   const rowKey = (scholar, item) => `${scholar.scholar_id}-${activeCategory}-${item.id ?? `${item.semester}-${item.academic_year}`}`;
 
   const thStyle = { ...sans, fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', color: MUTED, padding: workPreferences.density === 'compact' ? '8px 10px' : '11px 14px', textAlign: 'left', background: BG, borderBottom: `1px solid ${BORDER}`, whiteSpace: 'nowrap' };
@@ -660,6 +535,13 @@ const OfficerManualValidation = () => {
         .ov-btn:focus-visible, .ov-tab:focus-visible { outline: 2px solid ${MAROON}; outline-offset: 2px; }
         .ov-scroll::-webkit-scrollbar { height: 6px; }
         .ov-scroll::-webkit-scrollbar-thumb { background: rgba(109,33,64,.18); border-radius: 999px; }
+        .submission-list { container-type: inline-size; }
+        .submission-table { display: none; }
+        .submission-cards { display: flex; }
+        @container (min-width: 920px) {
+          .submission-table { display: block; }
+          .submission-cards { display: none; }
+        }
         .yq-grid { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 6px; }
         .yq-chip { flex: 0 0 230px; }
         @media (min-width: 768px) {
@@ -668,7 +550,7 @@ const OfficerManualValidation = () => {
         }
       `}</style>
 
-      <div className="px-5 sm:px-8 pt-8 flex flex-col gap-5" style={{ paddingBottom: selectedEntry ? 110 : 32 }}>
+      <div className="px-5 sm:px-8 pt-8 flex flex-col gap-5" style={{ paddingBottom: 32 }}>
 
         {/* ── Page header — same layout as Announcements and Dashboard ── */}
         <header
@@ -678,10 +560,10 @@ const OfficerManualValidation = () => {
           <div className="min-w-0">
             <p style={{ ...sans, fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.1em', color: GOLD }}>OFFICER PORTAL</p>
             <h1 style={{ ...serif, fontSize: 'clamp(1.6rem, 4vw, 2rem)', fontWeight: 700, color: MAROON, lineHeight: 1.15, marginTop: 3 }}>
-              Manual Validation
+              Submission Tracking
             </h1>
             <p style={{ ...sans, fontSize: '0.9rem', color: MUTED, marginTop: 6, lineHeight: 1.55 }}>
-              Review and validate scholar submissions for compliance.
+              A requirement is Submitted once a file is on record. Missing requirements stay Pending until their due date, then become Not Submitted.
             </p>
           </div>
         </header>
@@ -710,26 +592,22 @@ const OfficerManualValidation = () => {
           </div>
         ) : (
           <>
-            {letterViewError && (
-              <div role="alert" className="rounded-xl px-4 py-3" style={{ background: '#FEF2F2', border: '1px solid #FECACA', color: DANGER, ...sans, fontSize: '0.8rem', fontWeight: 600 }}>
-                Unable to open monthly letter: {letterViewError}
-              </div>
-            )}
-            {/* ── Summary cards (assigned scholars vs. submitted records) ── */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <SummaryCard icon={Users} label="Assigned Scholars" value={summary.scholars} color={MAROON}
-                sub={`${summary.yearLevels} year level${summary.yearLevels !== 1 ? 's' : ''} · ${summary.records} submitted record${summary.records !== 1 ? 's' : ''}`} />
-              <SummaryCard icon={AlarmClock} label="Pending Records" value={summary.pending} color={WARNING}
-                sub="Pending or under review" />
-              <SummaryCard icon={CheckCircle2} label="Approved Records" value={summary.approved} color={SUCCESS}
-                sub="Approved or verified records" />
-              <SummaryCard icon={XCircle} label="Returned Records" value={summary.returned} color={GOLD}
-                sub="Returned for revision" />
+            {/* ── Requirement status summary ── */}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <SummaryCard icon={CheckCircle2} label="Submitted" value={summary.submitted} color={SUCCESS}
+                sub="Requirement has a file on record" />
+              <SummaryCard icon={Clock} label="Pending" value={summary.pending} color={WARNING}
+                sub="No file yet; due date has not passed" />
+              <SummaryCard icon={XCircle} label="Not Submitted" value={summary.notSubmitted} color={DANGER}
+                sub="No file after the due date" />
             </div>
 
             {/* ── Year Level Queue ── */}
             <section aria-label="Year level queue">
               <p style={{ ...sans, fontSize: '0.72rem', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: GOLD, marginBottom: 10 }}>Year Level Queue</p>
+              <p style={{ ...sans, fontSize: '0.74rem', color: MUTED, marginBottom: 10 }}>
+                Choose a year level to filter the submission records below.
+              </p>
               {yearLevelGroups.length === 0 ? (
                 <p style={{ ...sans, fontSize: '0.8rem', color: MUTED }}>No assigned year levels.</p>
               ) : (
@@ -742,7 +620,7 @@ const OfficerManualValidation = () => {
             </section>
 
             {/* ── Submissions workspace ── */}
-            <Card className="min-w-0" style={{ overflow: 'hidden' }}>
+            <Card className="min-w-0 submission-list" style={{ overflow: 'hidden' }}>
 
               {/* Filter toolbar */}
               <div className="flex flex-wrap items-end gap-3 px-4 sm:px-5 py-4" style={{ background: BG, borderBottom: `1px solid ${BORDER}` }}>
@@ -759,20 +637,6 @@ const OfficerManualValidation = () => {
                     {CATEGORIES.map(c => <option key={c.key} value={c.key}>{c.label} ({categoryEntriesAll[c.key]?.length ?? 0})</option>)}
                   </select>
                 </FilterField>
-                <div className="flex flex-col gap-1.5">
-                  <span style={{ ...sans, fontSize: '0.68rem', fontWeight: 600, color: MUTED }}>Status</span>
-                  <div className="flex gap-1.5" role="group" aria-label="Status filter">
-                    {FILTERS.map(f => (
-                      <button key={f.key} onClick={() => setActiveFilter(f.key)} aria-pressed={activeFilter === f.key}
-                        className="ov-btn px-3.5 transition-colors flex-shrink-0"
-                        style={{ ...sans, height: 40, fontSize: '0.76rem', fontWeight: 600, cursor: 'pointer', borderRadius: 10,
-                          background: activeFilter === f.key ? MAROON : SURFACE, color: activeFilter === f.key ? '#fff' : MAROON,
-                          border: `1px solid ${activeFilter === f.key ? MAROON : BORDER}` }}>
-                        {f.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
                 {activeCategory === 'grades' && (
                   <>
                     <FilterField label="Academic year" style={{ flex: '0 1 150px', minWidth: 130 }}>
@@ -791,6 +655,12 @@ const OfficerManualValidation = () => {
                 )}
               </div>
 
+              {letterViewError && (
+                <p role="alert" className="px-4 py-3" style={{ ...sans, fontSize: '0.78rem', color: DANGER, background: '#FEF2F2', borderBottom: `1px solid ${BORDER}` }}>
+                  {letterViewError}
+                </p>
+              )}
+
               {displayedEntries.length === 0 ? (
                 <div className="px-4 py-12 text-center">
                   <p style={{ ...serif, fontSize: '1.05rem', fontWeight: 600, color: INK }}>
@@ -803,11 +673,10 @@ const OfficerManualValidation = () => {
               ) : (
                 <>
                   {/* Desktop / tablet: table */}
-                  <div className="ov-scroll hidden md:block overflow-x-auto">
-                    <table className="w-full" style={{ borderCollapse: 'collapse', minWidth: 960 }}>
+                  <div className="ov-scroll submission-table overflow-x-auto">
+                    <table className="w-full" style={{ borderCollapse: 'collapse', minWidth: 900 }}>
                       <thead>
                         <tr>
-                          <th style={{ ...thStyle, width: 40 }}><span className="sr-only">Select</span></th>
                           <th style={thStyle}>Scholar</th>
                           <th style={thStyle}>Year Level</th>
                           <th style={thStyle}>Submission Type</th>
@@ -820,15 +689,11 @@ const OfficerManualValidation = () => {
                       <tbody>
                         {pageEntries.map(({ scholar, item }) => {
                           const d = describeEntry(activeCategory, scholar, item, resolveFile);
-                          const selected = isSelected(scholar, item);
-                          const pdfBusy = activeCategory === 'letters' && generatingPdfId === item.id;
                           return (
-                            <tr key={rowKey(scholar, item)} className="ov-row cursor-pointer" onClick={() => setSelectedEntry({ scholar, item })}
-                              style={{ borderTop: `1px solid ${BORDER}`, background: selected ? `${MAROON}0d` : undefined, boxShadow: selected ? `inset 3px 0 0 ${MAROON}` : 'none' }}>
-                              <td style={tdStyle}><SelectBox selected={selected} onToggle={() => toggleSelect(scholar, item)} label={`Select ${scholar.full_name || scholar.scholar_id}`} /></td>
+                            <tr key={rowKey(scholar, item)} className="ov-row" style={{ borderTop: `1px solid ${BORDER}` }}>
                               <td style={tdStyle}>
                                 <div className="flex items-center gap-3 min-w-0">
-                                  <Avatar name={scholar.full_name} id={scholar.scholar_id} selected={selected} />
+                                  <Avatar name={scholar.full_name} id={scholar.scholar_id} />
                                   <div className="min-w-0">
                                     <p style={{ ...sans, fontSize: '0.84rem', fontWeight: 600, color: INK }}>{scholar.full_name || 'Unnamed Scholar'}</p>
                                     <p style={{ ...mono, fontSize: '0.66rem', color: MUTED }}>{scholar.scholar_id}</p>
@@ -848,7 +713,8 @@ const OfficerManualValidation = () => {
                               <td style={{ ...tdStyle, ...sans, fontSize: '0.8rem', color: MUTED, whiteSpace: 'nowrap' }}>{d.dateText}</td>
                               <td style={tdStyle}><StatusPill status={d.status} /></td>
                               <td style={tdStyle}>
-                                <ActionButtons category={activeCategory} item={item} d={d} onPreview={handlePreview} onViewLetter={handleViewLetter} pdfBusy={pdfBusy} />
+                                <ActionButtons category={activeCategory} item={item} d={d} onPreview={handlePreview}
+                                  onViewLetter={handleViewLetter} pdfBusy={generatingPdfId !== null && generatingPdfId === item.id} />
                               </td>
                             </tr>
                           );
@@ -858,17 +724,14 @@ const OfficerManualValidation = () => {
                   </div>
 
                   {/* Mobile: record cards */}
-                  <div className="md:hidden flex flex-col gap-3 p-3">
+                  <div className="submission-cards flex flex-col gap-3 p-3">
                     {pageEntries.map(({ scholar, item }) => {
                       const d = describeEntry(activeCategory, scholar, item, resolveFile);
-                      const selected = isSelected(scholar, item);
-                      const pdfBusy = activeCategory === 'letters' && generatingPdfId === item.id;
                       return (
-                        <div key={rowKey(scholar, item)} onClick={() => setSelectedEntry({ scholar, item })}
-                          style={{ borderRadius: RADIUS_SM, padding: workPreferences.density === 'compact' ? 10 : 14, cursor: 'pointer', background: selected ? `${MAROON}0d` : SURFACE, border: `1px solid ${selected ? MAROON : BORDER}` }}>
+                        <div key={rowKey(scholar, item)}
+                          style={{ borderRadius: RADIUS_SM, padding: workPreferences.density === 'compact' ? 10 : 14, background: SURFACE, border: `1px solid ${BORDER}` }}>
                           <div className="flex items-center gap-3">
-                            <SelectBox selected={selected} onToggle={() => toggleSelect(scholar, item)} label={`Select ${scholar.full_name || scholar.scholar_id}`} />
-                            <Avatar name={scholar.full_name} id={scholar.scholar_id} selected={selected} />
+                            <Avatar name={scholar.full_name} id={scholar.scholar_id} />
                             <div className="min-w-0 flex-1">
                               <p className="truncate" style={{ ...sans, fontSize: '0.84rem', fontWeight: 600, color: INK }}>{scholar.full_name || 'Unnamed Scholar'}</p>
                               <p style={{ ...mono, fontSize: '0.66rem', color: MUTED }}>{scholar.scholar_id} · {d.yearLabel}</p>
@@ -884,7 +747,8 @@ const OfficerManualValidation = () => {
                               </div>
                             )}
                             <div className="mt-3">
-                              <ActionButtons category={activeCategory} item={item} d={d} onPreview={handlePreview} onViewLetter={handleViewLetter} pdfBusy={pdfBusy} />
+                              <ActionButtons category={activeCategory} item={item} d={d} onPreview={handlePreview}
+                                onViewLetter={handleViewLetter} pdfBusy={generatingPdfId !== null && generatingPdfId === item.id} />
                             </div>
                           </div>
                         </div>
@@ -899,50 +763,6 @@ const OfficerManualValidation = () => {
           </>
         )}
       </div>
-
-      {/* ── Review action dock — only visible once a submission is selected ── */}
-      {selectedEntry && selectedMeta && (
-        <div className="fixed inset-x-0 bottom-0 z-20 flex justify-center px-4 pb-4 pointer-events-none">
-          <div className="pointer-events-auto w-full sm:w-auto flex flex-col sm:flex-row sm:items-center gap-3 px-4 py-3"
-            style={{ borderRadius: RADIUS_SM, maxWidth: 620, background: 'rgba(255,253,249,0.97)', border: `1px solid ${BORDER}`, boxShadow: SHADOW_LIFT }}>
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
-              <Avatar name={selectedEntry.scholar.full_name} id={selectedEntry.scholar.scholar_id} selected />
-              <div className="min-w-0">
-                <p className="truncate" style={{ ...sans, fontSize: '0.8rem', fontWeight: 700, color: INK }}>{selectedEntry.scholar.full_name || 'Unnamed Scholar'}</p>
-                <p className="truncate" style={{ ...mono, fontSize: '0.62rem', color: MUTED }}>{selectedEntry.scholar.scholar_id}</p>
-              </div>
-            </div>
-            {selectedMeta.status === 'approved' || selectedMeta.status === 'rejected' ? (
-              <StatusPill status={selectedMeta.status} />
-            ) : (
-              <div className="flex items-center gap-2 flex-shrink-0">
-                <button disabled={selectedBusy} onClick={() => handleOpenReject(selectedMeta)}
-                  className="ov-btn px-4 py-2 rounded-full transition-opacity hover:opacity-85 disabled:opacity-40"
-                  style={{ ...sans, fontSize: '0.76rem', fontWeight: 700, background: '#fff', color: GOLD, border: `1.5px solid ${GOLD}`, cursor: 'pointer' }}>
-                  Return Revision
-                </button>
-                <button disabled={selectedBusy} onClick={handleApproveSelected}
-                  className="ov-btn px-4 py-2 rounded-full transition-opacity hover:opacity-85 disabled:opacity-40"
-                  style={{ ...sans, fontSize: '0.76rem', fontWeight: 700, backgroundColor: MAROON, color: '#fff', border: 'none', cursor: 'pointer' }}>
-                  {selectedBusy ? 'Saving…' : 'Approve'}
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* REJECT / REVIEW MODAL - shared component */}
-      <ReviewModal
-        modal={modal}
-        decision={decision}
-        setDecision={setDecision}
-        feedback={feedback}
-        setFeedback={setFeedback}
-        saving={saving}
-        onClose={() => setModal(null)}
-        onSubmit={submitReview}
-      />
 
       {/* IN-PAGE FILE PREVIEW - shared component */}
       {filePreview && (

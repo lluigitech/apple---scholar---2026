@@ -12,6 +12,17 @@ let submissions = [];
 let grades = [];
 const queryLog = [];
 
+const dateOffset = days => {
+  const date = new Date();
+  date.setUTCHours(12, 0, 0, 0);
+  date.setUTCDate(date.getUTCDate() + days);
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(date.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+const dateTimeOffset = days => `${dateOffset(days)} 09:00:00`;
+
 const fakeDb = {
   promise: () => ({
     query: async (sql, values = []) => {
@@ -63,28 +74,29 @@ const invoke = req => new Promise(resolve => {
   });
 });
 
-test('keeps deleted task history and resets Monthly Letter counts to the newest task', async () => {
+test('keeps only the latest task per type and counts missing submissions against its due date', async () => {
   scholars = [
     { scholar_id: 'S-1', year_level: 'grade_12' },
     { scholar_id: 'S-2', year_level: 'Grade 12' },
     { scholar_id: 'S-3', year_level: 'grade_11' },
   ];
   tasks = [
-    { id: 101, title: 'Monthly Report - First', type: 'Monthly Report', due_date: '2026-11-10', created_at: '2026-11-01 08:00:00', target_year_levels: '["grade_12"]', is_active: 1 },
-    { id: 102, title: 'Monthly Report - Second', type: 'Monthly Report', due_date: '2026-12-30', created_at: '2026-11-15 08:00:00', target_year_levels: '["grade_12"]', is_active: 1 },
-    { id: 103, title: 'COR Upload', type: 'COR Upload', due_date: '2026-10-22', created_at: '2026-10-03 08:00:00', target_year_levels: '["grade_12"]', is_active: 1 },
-    { id: 104, title: 'Other Documents', type: 'Other Documents', due_date: '2026-11-25', created_at: '2026-11-05 08:00:00', target_year_levels: '["grade_12"]', is_active: 1 },
-    { id: 105, title: 'Report Card', type: 'Report Card', due_date: '2026-12-28', created_at: '2026-11-06 08:00:00', target_year_levels: '["grade_12"]', is_active: 1 },
-    { id: 106, title: 'Closed COR', type: 'COR Upload', due_date: '2026-11-22', created_at: '2026-11-03 08:00:00', target_year_levels: '["grade_12"]', is_active: 0 },
+    { id: 101, title: 'Monthly Report - First', type: 'Monthly Report', due_date: dateOffset(-25), created_at: `${dateOffset(-35)} 08:00:00`, target_year_levels: '["grade_12"]', is_active: 1 },
+    { id: 102, title: 'Monthly Report - Second', type: 'Monthly Report', due_date: dateOffset(30), created_at: `${dateOffset(-15)} 08:00:00`, target_year_levels: '["grade_12"]', is_active: 1 },
+    { id: 103, title: 'COR Upload', type: 'COR Upload', due_date: dateOffset(-40), created_at: `${dateOffset(-50)} 08:00:00`, target_year_levels: '["grade_12"]', is_active: 1 },
+    { id: 104, title: 'Other Documents', type: 'Other Documents', due_date: dateOffset(0), created_at: `${dateOffset(-25)} 08:00:00`, target_year_levels: '["grade_12"]', is_active: 1 },
+    { id: 105, title: 'Report Card', type: 'Report Card', due_date: dateOffset(28), created_at: `${dateOffset(-27)} 08:00:00`, target_year_levels: '["grade_12"]', is_active: 1 },
+    { id: 106, title: 'Closed COR', type: 'COR Upload', due_date: dateOffset(-8), created_at: `${dateOffset(-30)} 08:00:00`, target_year_levels: '["grade_12"]', is_active: 0 },
+    { id: 107, title: 'Older Report Card', type: 'Report Card', due_date: dateOffset(-30), created_at: `${dateOffset(-45)} 08:00:00`, target_year_levels: '["grade_12"]', is_active: 1 },
   ];
   submissions = [
-    { scholar_id: 'S-1', submission_type: 'letter', status: 'approved', submitted_at: '2026-11-05 09:00:00' },
-    { scholar_id: 'S-2', submission_type: 'letter', status: 'pending', submitted_at: '2026-11-20 09:00:00' },
-    { scholar_id: 'S-1', submission_type: 'cor', status: 'returned', submitted_at: '2026-11-10 09:00:00' },
-    { scholar_id: 'S-2', submission_type: 'other', status: 'under_review', submitted_at: '2026-11-12 09:00:00' },
+    { scholar_id: 'S-1', submission_type: 'letter', status: 'approved', submitted_at: dateTimeOffset(-20) },
+    { scholar_id: 'S-2', submission_type: 'letter', status: 'pending', submitted_at: dateTimeOffset(-5) },
+    { scholar_id: 'S-1', submission_type: 'cor', status: 'rejected', submitted_at: dateTimeOffset(-20) },
+    { scholar_id: 'S-2', submission_type: 'other', status: 'under_review', submitted_at: dateTimeOffset(-10) },
   ];
   grades = [
-    { scholar_id: 'S-1', submission_type: 'grades', status: 'approved', submitted_at: '2026-11-08 09:00:00' },
+    { scholar_id: 'S-1', submission_type: 'grades', status: 'approved', submitted_at: dateTimeOffset(-8) },
   ];
 
   queryLog.length = 0;
@@ -101,10 +113,9 @@ test('keeps deleted task history and resets Monthly Letter counts to the newest 
     pending: task.pending,
     notSubmitted: task.notSubmitted,
   })), [
-    { task_id: 103, total: 2, submitted: 0, pending: 0, notSubmitted: 2 },
-    { task_id: 106, total: 2, submitted: 0, pending: 0, notSubmitted: 2 },
-    { task_id: 104, total: 2, submitted: 0, pending: 1, notSubmitted: 1 },
-    { task_id: 105, total: 2, submitted: 1, pending: 0, notSubmitted: 1 },
-    { task_id: 102, total: 2, submitted: 0, pending: 1, notSubmitted: 1 },
+    { task_id: 106, total: 2, submitted: 1, pending: 0, notSubmitted: 1 },
+    { task_id: 104, total: 2, submitted: 1, pending: 1, notSubmitted: 0 },
+    { task_id: 105, total: 2, submitted: 1, pending: 1, notSubmitted: 0 },
+    { task_id: 102, total: 2, submitted: 1, pending: 1, notSubmitted: 0 },
   ]);
 });
