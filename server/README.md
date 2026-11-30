@@ -12,8 +12,9 @@ and tested. To enable R2 for new uploads, set these server environment variables
 - `R2_ACCESS_KEY_ID`
 - `R2_SECRET_ACCESS_KEY`
 
-Use an R2 token scoped to Object Read & Write for this bucket only. Keep public
-access disabled and do not put credentials in source control.
+The same bucket stores backup ZIPs and their manifest under
+`apple-scholar/backups/`. The token therefore needs object read, write, and delete
+access. Keep public access disabled and do not put credentials in source control.
 
 ## Migrating existing Cloudinary files
 

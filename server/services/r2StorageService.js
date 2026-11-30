@@ -1,7 +1,15 @@
 const crypto = require('crypto');
 const fs = require('fs/promises');
+const { createReadStream, createWriteStream } = require('fs');
 const path = require('path');
-const { GetObjectCommand, PutObjectCommand, S3Client } = require('@aws-sdk/client-s3');
+const { pipeline } = require('stream/promises');
+const {
+    DeleteObjectCommand,
+    GetObjectCommand,
+    HeadObjectCommand,
+    PutObjectCommand,
+    S3Client,
+} = require('@aws-sdk/client-s3');
 
 const R2_URI_PREFIX = 'r2://';
 let client;
@@ -116,8 +124,25 @@ const uploadBuffer = async ({ buffer, key, contentType }) => {
 };
 
 const uploadFile = async ({ filePath, key, contentType }) => {
-    const buffer = await fs.readFile(filePath);
-    return uploadBuffer({ buffer, key, contentType });
+    const config = getR2Config();
+    const stat = await fs.stat(filePath);
+    if (!stat.isFile() || stat.size === 0) {
+        throw new Error('Cannot store an empty or invalid file.');
+    }
+    await getClient().send(new PutObjectCommand({
+        Bucket: config.bucket,
+        Key: key,
+        Body: createReadStream(filePath),
+        ContentLength: stat.size,
+        ContentType: contentType || 'application/octet-stream',
+    }));
+    return {
+        url: makeR2Uri(config.bucket, key),
+        key,
+        bucket: config.bucket,
+        resourceType: 'r2',
+        format: path.extname(key).slice(1).toLowerCase() || 'bin',
+    };
 };
 
 const getObject = async (uri) => {
@@ -128,6 +153,48 @@ const getObject = async (uri) => {
         throw new Error('R2 object reference points to an unconfigured bucket.');
     }
     return getClient().send(new GetObjectCommand({
+        Bucket: config.bucket,
+        Key: reference.key,
+    }));
+};
+
+const getObjectSize = async (uri) => {
+    const reference = parseR2Uri(uri);
+    if (!reference) throw new Error('Invalid R2 object reference.');
+    const config = getR2Config();
+    if (reference.bucket !== config.bucket) {
+        throw new Error('R2 object reference points to an unconfigured bucket.');
+    }
+    const result = await getClient().send(new HeadObjectCommand({
+        Bucket: config.bucket,
+        Key: reference.key,
+    }));
+    return Number(result.ContentLength || 0);
+};
+
+const downloadObject = async (uri, filePath) => {
+    const object = await getObject(uri);
+    if (!object.Body) throw new Error('R2 returned an empty object body.');
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    try {
+        await pipeline(object.Body, createWriteStream(filePath, { flags: 'wx' }));
+        return await fs.stat(filePath);
+    } catch (error) {
+        await fs.rm(filePath, { force: true }).catch((cleanupError) => {
+            console.error('[r2] failed to remove incomplete download:', cleanupError.message);
+        });
+        throw error;
+    }
+};
+
+const deleteObject = async (uri) => {
+    const reference = parseR2Uri(uri);
+    if (!reference) throw new Error('Invalid R2 object reference.');
+    const config = getR2Config();
+    if (reference.bucket !== config.bucket) {
+        throw new Error('R2 object reference points to an unconfigured bucket.');
+    }
+    await getClient().send(new DeleteObjectCommand({
         Bucket: config.bucket,
         Key: reference.key,
     }));
@@ -145,10 +212,13 @@ module.exports = {
     R2_URI_PREFIX,
     createObjectKey,
     getObject,
+    getObjectSize,
     getR2Config,
     getStorageProvider,
     makeR2Uri,
     parseR2Uri,
+    downloadObject,
+    deleteObject,
     readObjectBuffer,
     uploadFile,
     uploadBuffer,

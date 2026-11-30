@@ -10,20 +10,24 @@ client configuration serves the app shell for unmatched paths and does not proxy
 
 ## Storage and contents
 
-Backup archives and their JSON manifest are stored under `BACKUP_DIR` (default:
-`server/backups`). Set it to a mounted, access-restricted disk or remote filesystem
-for production. Local storage on the same machine does not protect against loss of
-that machine or disk. The manifest is intentionally outside MySQL so backup IDs
-and files remain available when the application database is unavailable.
+Backup ZIP archives and their JSON manifest are stored in the configured Cloudflare
+R2 bucket under `apple-scholar/backups/`. Configure `R2_ENDPOINT`,
+`R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY` on the server.
+The R2 token needs object read, write, and delete access to the bucket.
+
+`BACKUP_DIR` (default: `server/backups`) is used for temporary archive work and
+local recovery logs; it must be writable and have enough free space while a backup
+is being created or restored. Existing local backups are migrated to R2 the first
+time the R2 manifest is initialized, when their files are still present.
 
 Backups are ZIP files containing a SQL database dump and, when selected, uploaded
-files. The application stores scholar uploads in Cloudinary and may also keep
-generated documents under `server/uploads`; full backups include both sources
-when the requested include options are enabled. Cloudinary credentials must be
-configured for backups that include Cloudinary-hosted files.
+files. Full backups include assets stored in both Cloudinary and R2, plus local
+uploads. Cloudinary credentials are still required while Cloudinary-hosted assets
+remain in the database; R2 credentials are required for backup archives and
+R2-hosted assets.
 
-Backup archives are **not encrypted**. Restrict access to the backup directory
-and use encrypted storage provided by the deployment environment.
+Backup archives are **not encrypted**. Restrict access to the R2 bucket and use
+the deployment's access controls.
 
 ## Schedule and retention
 

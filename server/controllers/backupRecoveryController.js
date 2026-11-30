@@ -50,8 +50,13 @@ exports.create = async (req, res) => {
 exports.download = async (req, res) => {
     try {
         const backup = await backupService.getBackup(req.params.id);
-        const filePath = await backupService.getFilePath(backup.id);
-        res.download(filePath, backup.fileName, (error) => {
+        const { filePath, cleanup } = await backupService.getFilePath(backup.id);
+        res.download(filePath, backup.fileName, async (error) => {
+            try {
+                await cleanup();
+            } catch (cleanupError) {
+                console.error('Unable to remove temporary backup download:', cleanupError.message);
+            }
             if (error && !res.headersSent) res.status(404).json({ error: 'Backup file not found.' });
         });
         res.once('finish', () => {

@@ -15,6 +15,8 @@ const execFileAsync = promisify(execFile);
 const ROOT = path.resolve(__dirname, '..');
 const BACKUP_DIR = path.resolve(ROOT, process.env.BACKUP_DIR || 'backups');
 const MANIFEST_PATH = path.join(BACKUP_DIR, 'index.json');
+const BACKUP_OBJECT_ROOT = 'apple-scholar/backups';
+const BACKUP_MANIFEST_KEY = `${BACKUP_OBJECT_ROOT}/index.json`;
 const UPLOADS_DIR = path.join(ROOT, 'uploads');
 const IMAGES_DIR = path.join(ROOT, 'assets', 'images');
 const SCHEDULER_LOCK_NAME = 'apple-scholar-backup-scheduler';
@@ -44,14 +46,6 @@ const isSafeId = (id) => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id);
 
 const ensureBackupDir = async () => {
     await fs.promises.mkdir(BACKUP_DIR, { recursive: true });
-    try {
-        await fs.promises.access(MANIFEST_PATH);
-    } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-        await fs.promises.writeFile(MANIFEST_PATH, '[]', { encoding: 'utf8', flag: 'wx' }).catch((writeError) => {
-            if (writeError.code !== 'EEXIST') throw writeError;
-        });
-    }
 };
 
 const recordRecoveryOperation = async ({ action, backup, userId, result }) => {
@@ -70,38 +64,6 @@ const recordRecoveryOperation = async ({ action, backup, userId, result }) => {
     }
 };
 
-const readManifest = async () => {
-    await ensureBackupDir();
-    const content = await fs.promises.readFile(MANIFEST_PATH, 'utf8');
-    let parsed;
-    try {
-        parsed = JSON.parse(content);
-    } catch (error) {
-        console.error('Backup manifest is invalid; existing backup records were not changed:', error.message);
-        throw new Error('Backup metadata cannot be read safely.');
-    }
-    if (!Array.isArray(parsed)) throw new Error('Backup metadata has an invalid format.');
-    return parsed;
-};
-
-const writeManifest = async (items) => {
-    await ensureBackupDir();
-    const temporaryPath = `${MANIFEST_PATH}.${process.pid}.${crypto.randomUUID()}.tmp`;
-    await fs.promises.writeFile(temporaryPath, JSON.stringify(items, null, 2), { encoding: 'utf8', flag: 'wx' });
-    await fs.promises.rename(temporaryPath, MANIFEST_PATH);
-};
-
-const updateManifest = async (mutate) => {
-    const operation = manifestQueue.then(async () => {
-        const manifest = await readManifest();
-        const updated = mutate(manifest);
-        await writeManifest(updated);
-        return updated;
-    });
-    manifestQueue = operation.catch(() => {});
-    return operation;
-};
-
 const getBackupPath = (backup) => {
     const storedName = typeof backup.storageName === 'string'
         ? backup.storageName
@@ -113,6 +75,112 @@ const getBackupPath = (backup) => {
     const resolvedPath = path.resolve(BACKUP_DIR, ...normalizedName.split('/'));
     if (!resolvedPath.startsWith(`${BACKUP_DIR}${path.sep}`)) throw new Error('Invalid backup path.');
     return resolvedPath;
+};
+
+const getBackupObjectKey = (backup) => {
+    const storedName = typeof backup.storageName === 'string'
+        ? backup.storageName
+        : (typeof backup.fileName === 'string' ? backup.fileName : '');
+    const normalizedName = storedName.replace(/\\/g, '/');
+    if (!normalizedName || normalizedName.startsWith('/') || normalizedName.split('/').some((part) => part === '..' || !part)) {
+        throw new Error('Invalid backup path.');
+    }
+    return `${BACKUP_OBJECT_ROOT}/${normalizedName}`;
+};
+
+const getBackupObjectUri = (backup) => {
+    const { bucket } = r2Storage.getR2Config();
+    return r2Storage.makeR2Uri(bucket, getBackupObjectKey(backup));
+};
+
+const isMissingR2Object = (error) => (
+    error?.name === 'NoSuchKey' ||
+    error?.name === 'NotFound' ||
+    error?.$metadata?.httpStatusCode === 404
+);
+
+const parseManifest = (content) => {
+    let parsed;
+    try {
+        parsed = JSON.parse(content);
+    } catch (error) {
+        console.error('Backup manifest is invalid; existing backup records were not changed:', error.message);
+        throw new Error('Backup metadata cannot be read safely.');
+    }
+    if (!Array.isArray(parsed)) throw new Error('Backup metadata has an invalid format.');
+    return parsed;
+};
+
+const readLocalManifest = async () => {
+    await ensureBackupDir();
+    let content;
+    try {
+        content = await fs.promises.readFile(MANIFEST_PATH, 'utf8');
+    } catch (error) {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+    }
+    return parseManifest(content);
+};
+
+const writeManifest = async (items) => {
+    await r2Storage.uploadBuffer({
+        buffer: Buffer.from(JSON.stringify(items, null, 2)),
+        key: BACKUP_MANIFEST_KEY,
+        contentType: 'application/json',
+    });
+};
+
+const migrateLocalBackupsToR2 = async () => {
+    const records = await readLocalManifest();
+    for (const backup of records) {
+        const status = normalizeStatus(backup.status);
+        backup.storageProvider = 'r2';
+        if (!['COMPLETED', 'RESTORED'].includes(status)) {
+            if (status === 'RESTORING') backup.status = 'FAILED';
+            continue;
+        }
+        try {
+            const filePath = getBackupPath(backup);
+            const stat = await fs.promises.stat(filePath);
+            if (!stat.isFile() || stat.size === 0) throw new Error('Backup file is missing or empty.');
+            await r2Storage.uploadFile({
+                filePath,
+                key: getBackupObjectKey(backup),
+                contentType: 'application/zip',
+            });
+            backup.storageProvider = 'r2';
+            backup.bytes = stat.size;
+        } catch (error) {
+            if (error.code !== 'ENOENT' && error.message !== 'Backup file is missing or empty.') throw error;
+            backup.status = 'CORRUPTED';
+            backup.errorMessage = 'Legacy backup file was missing during migration to R2.';
+        }
+    }
+    await writeManifest(records);
+    return records;
+};
+
+const readManifest = async () => {
+    const { bucket } = r2Storage.getR2Config();
+    const manifestUri = r2Storage.makeR2Uri(bucket, BACKUP_MANIFEST_KEY);
+    try {
+        return parseManifest((await r2Storage.readObjectBuffer(manifestUri)).toString('utf8'));
+    } catch (error) {
+        if (!isMissingR2Object(error)) throw error;
+        return migrateLocalBackupsToR2();
+    }
+};
+
+const updateManifest = async (mutate) => {
+    const operation = manifestQueue.then(async () => {
+        const manifest = await readManifest();
+        const updated = mutate(manifest);
+        await writeManifest(updated);
+        return updated;
+    });
+    manifestQueue = operation.catch(() => {});
+    return operation;
 };
 
 const query = (connection, sql, values = []) => new Promise((resolve, reject) => {
@@ -674,16 +742,76 @@ const toApiBackup = (backup, stat) => {
     };
 };
 
+const isR2Backup = (backup) => backup.storageProvider === 'r2';
+
+const materializeBackupFile = async (backup) => {
+    if (!isR2Backup(backup)) {
+        return { filePath: getBackupPath(backup), cleanup: async () => {} };
+    }
+    const filePath = path.join(BACKUP_DIR, 'tmp', `r2-${backup.id}-${crypto.randomUUID()}.zip`);
+    await ensureBackupDir();
+    await r2Storage.downloadObject(getBackupObjectUri(backup), filePath);
+    return {
+        filePath,
+        cleanup: async () => fs.promises.rm(filePath, { force: true }),
+    };
+};
+
+const withMaterializedBackup = async (backup, run) => {
+    const materialized = await materializeBackupFile(backup);
+    try {
+        return await run(materialized.filePath);
+    } finally {
+        await materialized.cleanup();
+    }
+};
+
+const validateBackupFile = async (backup, filePath) => {
+    try {
+        return await validateArchive(backup, filePath);
+    } catch (validationError) {
+        await updateManifest((records) => records.map((item) => item.id === backup.id
+            ? { ...item, status: 'CORRUPTED', errorMessage: 'Backup validation failed.' }
+            : item));
+        const error = new Error('This backup is corrupted or failed validation and cannot be restored.');
+        error.statusCode = 409;
+        throw error;
+    }
+};
+
+const validateBackup = async (backup) => {
+    if (!['COMPLETED', 'RESTORED'].includes(normalizeStatus(backup.status))) {
+        const error = new Error('Only completed backups can be restored.');
+        error.statusCode = 409;
+        throw error;
+    }
+    const materialized = await materializeBackupFile(backup);
+    try {
+        return await validateBackupFile(backup, materialized.filePath);
+    } finally {
+        await materialized.cleanup();
+    }
+};
+
 const listBackups = async () => {
     const manifest = await readManifest();
     const items = await Promise.all(manifest.map(async (backup) => {
         if (normalizeStatus(backup.status) === 'FAILED') return toApiBackup(backup);
         try {
-            const filePath = getBackupPath(backup);
-            const stat = await fs.promises.stat(filePath);
-            if (!stat.isFile() || stat.size === 0) throw new Error('Backup file is missing or empty.');
+            const stat = isR2Backup(backup)
+                ? { size: await r2Storage.getObjectSize(getBackupObjectUri(backup)) }
+                : await fs.promises.stat(getBackupPath(backup));
+            if (!Number(stat.size) || (!isR2Backup(backup) && !stat.isFile())) {
+                const error = new Error('Backup file is missing or empty.');
+                error.code = 'BACKUP_FILE_INVALID';
+                throw error;
+            }
             return toApiBackup(backup, stat);
         } catch (error) {
+            const missingOrInvalidFile = error.code === 'BACKUP_FILE_INVALID' ||
+                error.code === 'ENOENT' ||
+                (isR2Backup(backup) && isMissingR2Object(error));
+            if (!missingOrInvalidFile) throw error;
             if (normalizeStatus(backup.status) === 'COMPLETED' || normalizeStatus(backup.status) === 'RESTORED') {
                 await updateManifest((records) => records.map((item) => item.id === backup.id
                     ? { ...item, status: 'CORRUPTED', errorMessage: 'Backup file is missing or unreadable.' }
@@ -771,6 +899,7 @@ const createBackup = async (options) => {
         type,
         fileName,
         storageName,
+        storageProvider: 'r2',
         createdBy: createdBy || null,
         createdAt,
         status: 'PROCESSING',
@@ -785,6 +914,7 @@ const createBackup = async (options) => {
     await fs.promises.mkdir(path.dirname(finalPath), { recursive: true });
     await fs.promises.mkdir(temporaryDirectory, { recursive: true });
     await updateManifest((records) => [backup, ...records.filter((item) => item.id !== id)]);
+    let remoteUploadCompleted = false;
     try {
         const databaseStat = await createDatabaseDump(dumpPath);
         const { databaseHash, contents } = await archiveToFile({
@@ -799,6 +929,14 @@ const createBackup = async (options) => {
         const validation = await validateArchive(backup, temporaryArchivePath);
         if (validation.stat.size !== archiveStat.size) throw new Error('Backup size validation failed.');
         await fs.promises.rename(temporaryArchivePath, finalPath);
+        await r2Storage.uploadFile({
+            filePath: finalPath,
+            key: getBackupObjectKey(backup),
+            contentType: 'application/zip',
+        });
+        remoteUploadCompleted = true;
+        const remoteSize = await r2Storage.getObjectSize(getBackupObjectUri(backup));
+        if (remoteSize !== archiveStat.size) throw new Error('R2 backup size validation failed.');
         const completed = {
             ...backup,
             status: 'COMPLETED',
@@ -810,11 +948,21 @@ const createBackup = async (options) => {
             errorMessage: null,
         };
         await updateManifest((records) => [completed, ...records.filter((item) => item.id !== id)]);
+        await fs.promises.rm(finalPath, { force: true });
         await recordRecoveryOperation({ action: 'BACKUP_CREATED', backup: completed, userId: createdBy, result: 'success' });
         return toApiBackup(completed, archiveStat);
     } catch (error) {
-        await fs.promises.rm(temporaryArchivePath, { force: true }).catch(() => {});
-        await fs.promises.rm(finalPath, { force: true }).catch(() => {});
+        await fs.promises.rm(temporaryArchivePath, { force: true }).catch((cleanupError) => {
+            console.error('[backup] failed to remove temporary archive:', cleanupError.message);
+        });
+        await fs.promises.rm(finalPath, { force: true }).catch((cleanupError) => {
+            console.error('[backup] failed to remove local archive copy:', cleanupError.message);
+        });
+        if (remoteUploadCompleted) {
+            await r2Storage.deleteObject(getBackupObjectUri(backup)).catch((cleanupError) => {
+                console.error('[backup] failed to remove incomplete R2 archive:', cleanupError.message);
+            });
+        }
         const failed = {
             ...backup,
             status: 'FAILED',
@@ -824,7 +972,12 @@ const createBackup = async (options) => {
         await recordRecoveryOperation({ action: 'BACKUP_FAILED', backup: failed, userId: createdBy, result: 'failed' });
         throw error;
     } finally {
-        await fs.promises.rm(temporaryDirectory, { recursive: true, force: true }).catch(() => {});
+        await fs.promises.rm(temporaryDirectory, { recursive: true, force: true }).catch((cleanupError) => {
+            console.error('[backup] failed to remove temporary directory:', cleanupError.message);
+        });
+        await fs.promises.rm(finalPath, { force: true }).catch((cleanupError) => {
+            console.error('[backup] failed to remove local archive copy:', cleanupError.message);
+        });
     }
 };
 
@@ -851,8 +1004,14 @@ const getFilePath = async (id) => {
         error.statusCode = 409;
         throw error;
     }
-    await validateBackup(backup);
-    return getBackupPath(backup);
+    const materialized = await materializeBackupFile(backup);
+    try {
+        await validateBackupFile(backup, materialized.filePath);
+        return materialized;
+    } catch (error) {
+        await materialized.cleanup();
+        throw error;
+    }
 };
 
 const deleteBackup = async (id) => {
@@ -868,10 +1027,11 @@ const deleteBackup = async (id) => {
         let validRecoveryPointExists = false;
         for (const candidate of otherCandidates) {
             try {
-                await validateArchive(candidate, getBackupPath(candidate));
+                await validateBackup(candidate);
                 validRecoveryPointExists = true;
                 break;
-            } catch {
+            } catch (error) {
+                if (error.statusCode !== 409) throw error;
                 await updateManifest((records) => records.map((item) => item.id === candidate.id
                     ? { ...item, status: 'CORRUPTED', errorMessage: 'Backup validation failed.' }
                     : item));
@@ -884,29 +1044,14 @@ const deleteBackup = async (id) => {
         }
     }
     if (backup.storageName || backup.fileName) {
-        await fs.promises.rm(getBackupPath(backup), { force: true });
+        if (isR2Backup(backup)) {
+            await r2Storage.deleteObject(getBackupObjectUri(backup));
+        } else {
+            await fs.promises.rm(getBackupPath(backup), { force: true });
+        }
     }
     await updateManifest((records) => records.filter((item) => item.id !== id));
     await recordRecoveryOperation({ action: 'BACKUP_DELETED', backup, result: 'success' });
-};
-
-const validateBackup = async (backup) => {
-    if (!['COMPLETED', 'RESTORED'].includes(normalizeStatus(backup.status))) {
-        const error = new Error('Only completed backups can be restored.');
-        error.statusCode = 409;
-        throw error;
-    }
-    const archivePath = getBackupPath(backup);
-    try {
-        return await validateArchive(backup, archivePath);
-    } catch (validationError) {
-        await updateManifest((records) => records.map((item) => item.id === backup.id
-            ? { ...item, status: 'CORRUPTED', errorMessage: 'Backup validation failed.' }
-            : item));
-        const error = new Error('This backup is corrupted or failed validation and cannot be restored.');
-        error.statusCode = 409;
-        throw error;
-    }
 };
 
 const splitSqlStatements = (sql) => {
@@ -1026,15 +1171,17 @@ const restoreBackup = async (id, { confirmed = false, allowNoSafetyBackup = fals
         error.statusCode = 400;
         throw error;
     }
-    const validated = await validateBackup(backup);
     const workDirectory = path.join(BACKUP_DIR, 'tmp', `restore-${crypto.randomUUID()}`);
+    const materialized = await materializeBackupFile(backup);
+    let validated;
     let dumpPath;
     try {
+        validated = await validateBackupFile(backup, materialized.filePath);
         await fs.promises.mkdir(workDirectory, { recursive: true });
         const sqlEntry = validated.entries.find((entry) => entry.path === 'database.sql');
         if (!sqlEntry) throw new Error('The backup archive is missing its database dump.');
         dumpPath = path.join(workDirectory, 'database.sql');
-        await extractBackupFiles(getBackupPath(backup), workDirectory);
+        await extractBackupFiles(materialized.filePath, workDirectory);
         await new Promise((resolve, reject) => {
             const output = fs.createWriteStream(dumpPath, { flags: 'wx' });
             sqlEntry.stream().once('error', reject).pipe(output);
@@ -1045,14 +1192,15 @@ const restoreBackup = async (id, { confirmed = false, allowNoSafetyBackup = fals
         await fs.promises.rm(workDirectory, { recursive: true, force: true }).catch((cleanupError) => {
             console.error('[backup-restore] failed to remove incomplete restore workspace:', cleanupError.message);
         });
+        await materialized.cleanup();
         throw error;
     }
 
     let safetyBackup = null;
     let previousStatus = normalizeStatus(backup.status);
-    await updateManifest((records) => records.map((item) => item.id === id ? { ...item, status: 'RESTORING' } : item));
-    await recordRecoveryOperation({ action: 'BACKUP_RESTORE_STARTED', backup, result: 'started' });
     try {
+        await updateManifest((records) => records.map((item) => item.id === id ? { ...item, status: 'RESTORING' } : item));
+        await recordRecoveryOperation({ action: 'BACKUP_RESTORE_STARTED', backup, result: 'started' });
         try {
             safetyBackup = await createBackup({
                 name: `Pre-Restore-${new Date().toISOString().replace(/[:.]/g, '-')}`,
@@ -1091,29 +1239,31 @@ const restoreBackup = async (id, { confirmed = false, allowNoSafetyBackup = fals
             if (safetyBackup) {
                 try {
                     const safety = await getBackup(safetyBackup.id);
-                    const safetyArchive = await validateArchive(safety, getBackupPath(safety));
-                    const safetySql = safetyArchive.entries.find((entry) => entry.path === 'database.sql');
-                    const safetyDumpPath = path.join(workDirectory, 'safety-database.sql');
-                    await new Promise((resolve, reject) => {
-                        const output = fs.createWriteStream(safetyDumpPath, { flags: 'wx' });
-                        safetySql.stream().once('error', reject).pipe(output);
-                        output.once('error', reject);
-                        output.once('finish', resolve);
+                    await withMaterializedBackup(safety, async (safetyPath) => {
+                        const safetyArchive = await validateBackupFile(safety, safetyPath);
+                        const safetySql = safetyArchive.entries.find((entry) => entry.path === 'database.sql');
+                        const safetyDumpPath = path.join(workDirectory, 'safety-database.sql');
+                        await new Promise((resolve, reject) => {
+                            const output = fs.createWriteStream(safetyDumpPath, { flags: 'wx' });
+                            safetySql.stream().once('error', reject).pipe(output);
+                            output.once('error', reject);
+                            output.once('finish', resolve);
+                        });
+                        if (!await restoreUsingMysqlBinary(safetyDumpPath)) await restoreUsingPool(safetyDumpPath);
+                        const safetyWorkDirectory = path.join(workDirectory, 'safety');
+                        await fs.promises.mkdir(safetyWorkDirectory, { recursive: true });
+                        await extractBackupFiles(safetyPath, safetyWorkDirectory);
+                        await restoreCloudinaryAssets(safetyArchive.manifest, safetyWorkDirectory);
+                        await restoreR2Assets(safetyArchive.manifest, safetyWorkDirectory);
+                        if (safety.includeDocuments) {
+                            await replaceFilesByExtensions(path.join(safetyWorkDirectory, 'uploads'), UPLOADS_DIR, DOCUMENT_EXTENSIONS);
+                        }
+                        if (safety.includeImages) {
+                            await replaceFilesByExtensions(path.join(safetyWorkDirectory, 'uploads'), UPLOADS_DIR, IMAGE_EXTENSIONS);
+                            await replaceFilesByExtensions(path.join(safetyWorkDirectory, 'images'), IMAGES_DIR, IMAGE_EXTENSIONS);
+                        }
+                        await verifyDatabase();
                     });
-                    if (!await restoreUsingMysqlBinary(safetyDumpPath)) await restoreUsingPool(safetyDumpPath);
-                    const safetyWorkDirectory = path.join(workDirectory, 'safety');
-                    await fs.promises.mkdir(safetyWorkDirectory, { recursive: true });
-                    await extractBackupFiles(getBackupPath(safety), safetyWorkDirectory);
-                    await restoreCloudinaryAssets(safetyArchive.manifest, safetyWorkDirectory);
-                    await restoreR2Assets(safetyArchive.manifest, safetyWorkDirectory);
-                    if (safety.includeDocuments) {
-                        await replaceFilesByExtensions(path.join(safetyWorkDirectory, 'uploads'), UPLOADS_DIR, DOCUMENT_EXTENSIONS);
-                    }
-                    if (safety.includeImages) {
-                        await replaceFilesByExtensions(path.join(safetyWorkDirectory, 'uploads'), UPLOADS_DIR, IMAGE_EXTENSIONS);
-                        await replaceFilesByExtensions(path.join(safetyWorkDirectory, 'images'), IMAGES_DIR, IMAGE_EXTENSIONS);
-                    }
-                    await verifyDatabase();
                 } catch (rollbackError) {
                     console.error('[backup-restore] emergency rollback failed:', rollbackError.message);
                 }
@@ -1135,6 +1285,7 @@ const restoreBackup = async (id, { confirmed = false, allowNoSafetyBackup = fals
         throw error;
     } finally {
         await fs.promises.rm(workDirectory, { recursive: true, force: true }).catch(() => {});
+        await materialized.cleanup();
     }
 };
 
@@ -1146,9 +1297,10 @@ const applyRetention = async (scope, retentionCount) => {
         item.backupScope === scope && ['COMPLETED', 'RESTORED'].includes(normalizeStatus(item.status))
     )) {
         try {
-            await validateArchive(candidate, getBackupPath(candidate));
+            await validateBackup(candidate);
             validCandidates.push(candidate);
-        } catch {
+        } catch (error) {
+            if (error.statusCode !== 409) throw error;
             await updateManifest((records) => records.map((item) => item.id === candidate.id
                 ? { ...item, status: 'CORRUPTED', errorMessage: 'Backup validation failed.' }
                 : item));
@@ -1160,7 +1312,11 @@ const applyRetention = async (scope, retentionCount) => {
         const knownGood = candidates.filter((item) => item.id !== expired.id);
         if (!knownGood.length) continue;
         try {
-            await fs.promises.rm(getBackupPath(expired), { force: true });
+            if (isR2Backup(expired)) {
+                await r2Storage.deleteObject(getBackupObjectUri(expired));
+            } else {
+                await fs.promises.rm(getBackupPath(expired), { force: true });
+            }
             await updateManifest((records) => records.filter((item) => item.id !== expired.id));
         } catch (error) {
             console.error(`[backup-retention] unable to remove expired backup ${expired.id}:`, error.message);
