@@ -44,6 +44,7 @@ import {
     CalendarClock,
 } from 'lucide-react';
 import { formatAdminDate, getAdminLocale, getAdminPageSize, getAdminTimezone } from '../../../utils/adminPreferences';
+import { API_ORIGIN } from '../../../utils/apiConfig.js';
 import AdminPageHeader from '../../../components/Admin/AdminPageHeader';
 
 const BG = '#F7F4EE';
@@ -61,7 +62,7 @@ const RADIUS = 16;
 const display = { fontFamily: "'Playfair Display', Georgia, serif" };
 const body = { fontFamily: "'Inter', 'Segoe UI', sans-serif" };
 const cardSx = { backgroundColor: SURFACE, border: `1px solid ${BORDER}`, borderRadius: `${RADIUS}px`, boxShadow: '0 1px 2px rgba(36,21,18,0.04)' };
-const API = '/api/admin/backups';
+const API = `${API_ORIGIN}/api/admin/backups`;
 const authConfig = () => ({ headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } });
 
 const STATUS_CONFIG = {

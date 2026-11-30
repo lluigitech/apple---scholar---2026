@@ -1,5 +1,13 @@
 # Backup and disaster recovery
 
+## Deployment
+
+The client sends backup requests to the backend configured by `VITE_API_URL`.
+For separate frontend and backend deployments, set this client build-time
+variable to the backend origin; do not point it at the frontend host. The Vercel
+client configuration serves the app shell for unmatched paths and does not proxy
+`/api` requests.
+
 ## Storage and contents
 
 Backup archives and their JSON manifest are stored under `BACKUP_DIR` (default:
