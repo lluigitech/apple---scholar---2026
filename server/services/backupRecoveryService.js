@@ -3,11 +3,9 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
-const { Readable } = require('stream');
 const { ZipArchive } = require('archiver');
 const unzipper = require('unzipper');
 const mysqlEscaper = require('mysql2');
-const cloudinary = require('../config/cloudinary');
 const r2Storage = require('./r2StorageService');
 const db = require('../config/db');
 
@@ -367,62 +365,6 @@ const addLocalFiles = async (archive, sourceRoot, archiveRoot, acceptedExtension
     await visit(sourceRoot);
 };
 
-const isDocumentAsset = (asset) => {
-    const extension = extensionOf(asset.file_format);
-    return asset.resource_type === 'raw' || DOCUMENT_EXTENSIONS.has(extension);
-};
-
-const isImageAsset = (asset) => ['image', 'video'].includes(asset.resource_type) || IMAGE_EXTENSIONS.has(extensionOf(asset.file_format));
-
-const addCloudinaryAssets = async (archive, { includeDocuments, includeImages }) => {
-    if (!includeDocuments && !includeImages) return [];
-    const assets = await new Promise((resolve, reject) => {
-        db.query(
-            `SELECT public_id, resource_type, file_format, scholar_id FROM file_assets
-             WHERE public_id IS NOT NULL AND resource_type IN ('image', 'video', 'raw')`,
-            (error, rows) => error ? reject(error) : resolve(rows)
-        );
-    });
-    const archivedAssets = [];
-    for (const asset of assets) {
-        const document = isDocumentAsset(asset);
-        const image = isImageAsset(asset);
-        const includeAsset = (document && includeDocuments) || (image && includeImages);
-        if (!includeAsset) continue;
-        if (!['image', 'video', 'raw'].includes(asset.resource_type)) {
-            throw new Error('A stored upload has an unsupported media type and could not be backed up.');
-        }
-        const fileFormat = safeArchiveSegment(extensionOf(asset.file_format) || 'bin');
-        const resourceType = asset.resource_type;
-        let downloadUrl;
-        try {
-            downloadUrl = cloudinary.utils.private_download_url(asset.public_id, fileFormat, {
-                resource_type: resourceType,
-                type: 'authenticated',
-                expires_at: Math.floor(Date.now() / 1000) + 600,
-                attachment: false,
-            });
-        } catch {
-            throw new Error('Cloudinary credentials are required to include uploaded files in a full backup.');
-        }
-        const response = await fetch(downloadUrl, { signal: AbortSignal.timeout(120000) });
-        if (!response.ok || !response.body) throw new Error('A stored upload could not be downloaded from Cloudinary.');
-        const category = document && includeDocuments ? 'documents' : 'images';
-        const publicIdPath = String(asset.public_id).split('/').map(safeArchiveSegment).join('/');
-        const archiveName = path.posix.join('cloudinary', category, `${publicIdPath}.${fileFormat}`);
-        archive.append(Readable.fromWeb(response.body), { name: archiveName });
-        archivedAssets.push({
-            publicId: asset.public_id,
-            resourceType,
-            fileFormat,
-            scholarId: asset.scholar_id,
-            archiveName,
-            category,
-        });
-    }
-    return archivedAssets;
-};
-
 const addR2Assets = async (archive, { includeDocuments, includeImages }) => {
     if (!includeDocuments && !includeImages) return [];
     const [assets] = await db.promise().query(
@@ -483,10 +425,7 @@ const archiveToFile = async ({ filePath, dumpPath, backup, includeDocuments, inc
         if (includeDocuments) await addLocalFiles(archive, UPLOADS_DIR, 'uploads', DOCUMENT_EXTENSIONS);
         if (includeImages) await addLocalFiles(archive, UPLOADS_DIR, 'uploads', IMAGE_EXTENSIONS);
         if (includeImages) await addLocalFiles(archive, IMAGES_DIR, 'images', IMAGE_EXTENSIONS);
-        const assets = [
-            ...await addCloudinaryAssets(archive, { includeDocuments, includeImages }),
-            ...await addR2Assets(archive, { includeDocuments, includeImages }),
-        ];
+        const assets = await addR2Assets(archive, { includeDocuments, includeImages });
         archive.append(JSON.stringify({
             id: backup.id,
             name: backup.name,

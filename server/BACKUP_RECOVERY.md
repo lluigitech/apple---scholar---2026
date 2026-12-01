@@ -21,10 +21,9 @@ is being created or restored. Existing local backups are migrated to R2 the firs
 time the R2 manifest is initialized, when their files are still present.
 
 Backups are ZIP files containing a SQL database dump and, when selected, uploaded
-files. Full backups include assets stored in both Cloudinary and R2, plus local
-uploads. Cloudinary credentials are still required while Cloudinary-hosted assets
-remain in the database; R2 credentials are required for backup archives and
-R2-hosted assets.
+files. Full backups include R2-hosted assets and supported local uploads. Legacy
+Cloudinary-hosted assets are not copied into new backups; they remain in Cloudinary.
+R2 credentials are required for backup archives and R2-hosted assets.
 
 Backup archives are **not encrypted**. Restrict access to the R2 bucket and use
 the deployment's access controls.

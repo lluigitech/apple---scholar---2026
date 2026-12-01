@@ -51,11 +51,20 @@ const r2Storage = {
 const backupDirectory = path.join(os.tmpdir(), `scholar-backup-r2-${process.pid}`);
 const originalBackupDirectory = process.env.BACKUP_DIR;
 process.env.BACKUP_DIR = backupDirectory;
+const database = {
+    promise: () => ({
+        query: async (sql) => {
+            if (sql.includes("resource_type = 'r2'")) return [[], []];
+            if (sql.includes('FROM file_assets')) throw new Error('Legacy Cloudinary assets must not be queried.');
+            throw new Error(`Unexpected query: ${sql}`);
+        },
+    }),
+};
 
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
     if (parent && parent.filename.endsWith('backupRecoveryService.js')) {
-        if (request === '../config/db') return {};
+        if (request === '../config/db') return database;
         if (request === './r2StorageService') return r2Storage;
         if (request === 'child_process') {
             const childProcess = originalLoad.call(this, request, parent, isMain);
@@ -115,7 +124,25 @@ test('database backups and manifest persist in R2 and download from R2', async (
             includeDocuments: false,
             includeImages: false,
         });
+        const full = await backupService.createBackup({
+            name: 'R2 full backup without Cloudinary credentials',
+            type: 'Full',
+            includeDocuments: true,
+            includeImages: true,
+        });
+        assert.equal(full.status, 'COMPLETED');
+        const fullManifestUri = r2Storage.makeR2Uri('backup-test', 'apple-scholar/backups/index.json');
+        const fullManifest = JSON.parse((await r2Storage.readObjectBuffer(fullManifestUri)).toString('utf8'));
+        const fullRecord = fullManifest.find((backup) => backup.id === full.id);
+        assert.deepEqual(fullRecord.contents, {
+            database: true,
+            documents: true,
+            images: true,
+            encryption: 'not implemented',
+        });
+
         await backupService.deleteBackup(created.id);
+        await backupService.deleteBackup(full.id);
         assert.equal(objects.has(getObjectKey(archiveUri)), false);
         assert.deepEqual((await backupService.listBackups()).map((backup) => backup.id), [second.id]);
 
