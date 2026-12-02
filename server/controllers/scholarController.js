@@ -1023,3 +1023,151 @@ exports.requestMakeup = (req, res) => {
         });
     });
 };
+
+exports.getMonthlyLetterLeaderboard = async (req, res) => {
+    const now = new Date();
+    const defaultPeriod = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const period = String(req.query.period || defaultPeriod);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
+        return res.status(400).json({ error: 'Select a valid month and year.' });
+    }
+
+    const periodStart = `${period}-01`;
+    const eligibleSubmissionConditions = `
+        s.submission_type = 'letter'
+        AND s.status = 'approved'
+        AND s.finalized_at IS NOT NULL
+        AND s.quality_score BETWEEN 0 AND 100
+        AND s.submitted_at IS NOT NULL
+    `;
+
+    try {
+        const isAdmin = req.user?.role === 'admin';
+        const periodQuery = db.promise().query(
+            `SELECT DISTINCT DATE_FORMAT(s.submitted_at, '%Y-%m') AS period
+             FROM submissions s
+             INNER JOIN users u ON u.scholar_id = s.scholar_id AND u.role = 'scholar'
+             WHERE ${eligibleSubmissionConditions}
+             ORDER BY period DESC`
+        );
+        const rankingQuery = db.promise().query(
+            `SELECT s.scholar_id, MAX(u.full_name) AS full_name,
+                    MAX(u.year_level) AS year_level,
+                    MAX(s.quality_score) AS score
+             FROM submissions s
+             INNER JOIN users u ON u.scholar_id = s.scholar_id AND u.role = 'scholar'
+             WHERE ${eligibleSubmissionConditions}
+               AND s.submitted_at >= ?
+               AND s.submitted_at < DATE_ADD(?, INTERVAL 1 MONTH)
+             GROUP BY s.scholar_id
+             ORDER BY score DESC`,
+            [periodStart, periodStart]
+        );
+        const scholarProfileQuery = !isAdmin && req.user?.scholar_id
+            ? db.promise().query(
+                "SELECT year_level FROM users WHERE scholar_id = ? AND role = 'scholar' LIMIT 1",
+                [req.user.scholar_id]
+            )
+            : Promise.resolve([[]]);
+        const [[periodRows], [rows], [scholarRows]] = await Promise.all([
+            periodQuery,
+            rankingQuery,
+            scholarProfileQuery,
+        ]);
+
+        const rankRows = (items) => {
+            let lastScore = null;
+            let currentRank = 0;
+            return items.map((row, index) => {
+                const score = Number(row.score);
+                if (score !== lastScore) {
+                    currentRank = index + 1;
+                    lastScore = score;
+                }
+                return { ...row, score, rank: currentRank };
+            });
+        };
+        const getRankingGroup = (yearLevel) => {
+            const level = normalizeYearLevel(yearLevel);
+            if (['grade_7', 'grade_8', 'grade_9', 'grade_10'].includes(level)) return 'juniorHigh';
+            if (['grade_11', 'grade_12'].includes(level)) return 'seniorHigh';
+            if (['college_1', 'college_2', 'college_3', 'college_4', 'college_5'].includes(level)) return 'college';
+            return null;
+        };
+        const overallRanking = rankRows(rows.map(row => ({
+            scholar_id: row.scholar_id,
+            name: row.full_name,
+            year_level: row.year_level,
+            score: row.score,
+        })));
+        const groupRows = { juniorHigh: [], seniorHigh: [], college: [] };
+        overallRanking.forEach((row) => {
+            const group = getRankingGroup(row.year_level);
+            if (group) groupRows[group].push(row);
+        });
+        const groupRankings = Object.fromEntries(
+            Object.entries(groupRows).map(([group, groupMembers]) => [group, rankRows(groupMembers)])
+        );
+        const formatRankingRows = (items, positionLimit) => {
+            const visibleRows = isAdmin ? items : items.filter(row => row.rank <= positionLimit);
+            return visibleRows.map(({ name, score, rank }) => (
+                isAdmin ? { name, score, rank } : { name, rank }
+            ));
+        };
+
+        const personalRow = overallRanking.find(row => row.scholar_id === req.user?.scholar_id);
+        const viewerGroup = isAdmin ? null : getRankingGroup(scholarRows[0]?.year_level);
+        const personalGroup = viewerGroup || (personalRow ? getRankingGroup(personalRow.year_level) : null);
+        const personalGroupRow = personalGroup
+            ? groupRankings[personalGroup].find(row => row.scholar_id === personalRow?.scholar_id)
+            : null;
+        const personal = personalRow
+            ? {
+                score: personalRow.score,
+                rank: personalRow.rank,
+                totalScholars: overallRanking.length,
+                group: personalGroup,
+                groupRank: personalGroupRow?.rank ?? null,
+                groupTotalScholars: personalGroup ? groupRankings[personalGroup].length : 0,
+                rating: personalRow.score >= 90
+                    ? 'Excellent Performance'
+                    : personalRow.score >= 75
+                        ? 'Good Performance'
+                        : personalRow.score >= 50
+                            ? 'Needs Improvement'
+                            : 'Non-Compliant',
+            }
+            : {
+                score: null,
+                rank: null,
+                totalScholars: overallRanking.length,
+                group: personalGroup,
+                groupRank: null,
+                groupTotalScholars: personalGroup ? groupRankings[personalGroup].length : 0,
+                rating: null,
+            };
+
+        const leaderboards = isAdmin
+            ? {
+                juniorHigh: formatRankingRows(groupRankings.juniorHigh, 10),
+                seniorHigh: formatRankingRows(groupRankings.seniorHigh, 10),
+                college: formatRankingRows(groupRankings.college, 10),
+                overall: formatRankingRows(overallRanking, 20),
+            }
+            : {
+                overall: formatRankingRows(overallRanking, 20),
+                ...(viewerGroup ? { [viewerGroup]: formatRankingRows(groupRankings[viewerGroup], 10) } : {}),
+            };
+
+        return res.json({
+            period,
+            availablePeriods: periodRows.map(row => row.period),
+            canViewScores: isAdmin,
+            leaderboards,
+            personal,
+        });
+    } catch (error) {
+        console.error('Error fetching monthly letter leaderboard:', error);
+        return res.status(500).json({ error: 'Unable to load monthly letter rankings.' });
+    }
+};

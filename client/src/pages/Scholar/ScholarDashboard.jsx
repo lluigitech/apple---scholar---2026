@@ -3,6 +3,7 @@ import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import useComplianceStatus from '../../hooks/useComplianceStatus';
 import { buildScholarChecklist } from '../../utils/scholarChecklist';
+import MonthlyLetterPerformanceCard from '../../components/Scholar/MonthlyLetterPerformanceCard';
 import {
     Clock3,
     AlertTriangle,
@@ -791,6 +792,9 @@ const ScholarDashboard = () => {
                     <LoadingLayout />
                 ) : (
                     <>
+                        <div className="mb-3">
+                            <MonthlyLetterPerformanceCard />
+                        </div>
                         {/* ───────────────── STATUS ROW ───────────────── */}
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
                             <section className="flex items-center gap-4 min-w-0" style={{ ...cardStyle, padding: '14px 18px' }}>

@@ -9,6 +9,10 @@ router.patch('/settings/profile/:id', verifyToken, requireRole(['scholar']), sch
 router.get('/profile/:id',    verifyToken, requireRole(['scholar']), scholar.getProfile);
 router.patch('/profile/:id',  verifyToken, requireRole(['scholar']), scholar.updateProfile);
 router.get('/announcements', verifyToken, requireRole(['scholar']), scholar.getAnnouncements);
+router.get('/monthly-letter-leaderboard', verifyToken, requireRole(['scholar', 'admin'], {
+    action: 'VIEW_LETTER',
+    resourceType: 'letter',
+}), scholar.getMonthlyLetterLeaderboard);
 router.get('/compliance-status', verifyToken, requireRole(['scholar']), scholar.getComplianceStatus);
 router.get('/data-consent', verifyToken, requireRole(['scholar']), scholar.getDataConsent);
 router.patch('/data-consent', verifyToken, requireRole(['scholar']), scholar.updateDataConsent);

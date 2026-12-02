@@ -5,7 +5,7 @@ import {
     LayoutDashboard, Users, Megaphone, ClipboardList,
     FilePieChart, LogOut, X,
     BarChart3,
-    Archive, Settings, AlertTriangle, Network, CalendarDays,
+    Archive, Settings, AlertTriangle, Network, CalendarDays, Trophy,
 } from 'lucide-react';
 import appleLogo from '../../assets/logo/applelogo.png';
 
@@ -71,6 +71,7 @@ const AdminSidebar = ({ isOpen, onClose, collapsed = false }) => {
             items: [
                 { name: 'Analytics', path: '/admin/analytics', icon: BarChart3 },
                 { name: 'Reports', path: '/admin/reports', icon: FilePieChart },
+                { name: 'Letter Leaderboard', path: '/admin/letter-leaderboard', icon: Trophy },
                 { name: 'Donor Reporting Center', path: '/admin/donor', icon: BarChart3 },
             ],
         },

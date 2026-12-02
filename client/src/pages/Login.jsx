@@ -77,7 +77,10 @@ const Login = () => {
                     scholar: '/scholar',
                     officer: '/officer',
                 };
-                navigate(res.data.must_change_password ? '/account/setup' : (rolesMapping[userRole] || '/scholar'));
+                navigate(
+                    res.data.must_change_password ? '/account/setup' : (rolesMapping[userRole] || '/scholar'),
+                    { replace: true }
+                );
             } else {
                 setError('Invalid credentials. Please try again.');
             }

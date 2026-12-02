@@ -19,6 +19,7 @@ import ScholarGrades from '../../components/Scholar/SubmissionPage/ScholarGrades
 import { CHECKLIST, LETTER_BODY_MAX, buildEval, calcInfoScore, calcMediaScore, countWords, classifyQualityScore } from '../../utils/submissionScoring';
 import { uploadResumableFile } from '../../utils/resumableUpload';
 import { getEducationStage, hasEducationProgram } from '../../utils/educationStage';
+import { formatDateOnly, toDateInputValue } from '../../utils/dateOnly';
 
 // ── Apple Scholar Portal design system ──
 const BG = '#F7F4EE';
@@ -940,8 +941,8 @@ function Submission() {
                         <InfoField label="School" value={info.school} onChange={updateInfo('school')} placeholder="e.g. University of the Philippines" />
                         <div className="sm:col-span-2">
                           <label style={fieldLabel}>DATE <span style={{ color: PRIMARY }}>*</span></label>
-                          <input type="date" value={(() => { try { return new Date(info.date).toISOString().split('T')[0]; } catch { return ''; } })()}
-                            onChange={e => { const d = new Date(e.target.value); updateInfo('date')(d.toLocaleDateString('en-PH', { month: 'long', day: 'numeric', year: 'numeric' })); }}
+                          <input type="date" value={toDateInputValue(info.date)}
+                            onChange={e => updateInfo('date')(e.target.value)}
                             className="w-full outline-none transition-colors bg-transparent"
                             style={underlineField}
                             onFocus={e => (e.target.style.borderBottom = `1.5px solid ${PRIMARY}`)} onBlur={e => (e.target.style.borderBottom = `1.5px solid ${BORDER}`)} />
@@ -1049,7 +1050,7 @@ function Submission() {
                     <div className="min-w-0 flex-1">
                       <p style={{ ...body, fontSize: '0.66rem', fontWeight: 700, letterSpacing: '0.05em', color: GOLD }}>STEP 4 · REPORT REVIEW</p>
                       <h3 style={{ ...display, fontWeight: 600, color: INK, marginTop: 2, lineHeight: 1.25 }} className="text-[1.05rem] sm:text-[1.2rem]">Review Your Report</h3>
-                      <p style={{ ...body, fontSize: '0.78rem', color: MUTED, marginTop: 3, wordBreak: 'break-word' }}>{[info.name || 'Scholar', info.date].filter(Boolean).join(' · ')}</p>
+                      <p style={{ ...body, fontSize: '0.78rem', color: MUTED, marginTop: 3, wordBreak: 'break-word' }}>{[info.name || 'Scholar', formatDateOnly(info.date)].filter(Boolean).join(' · ')}</p>
                       {(evalResult.riskLabel || evalResult.flagged) && (
                         <span className="inline-block" style={{ ...body, fontSize: '0.7rem', fontWeight: 700, color: reviewColor, background: `${reviewColor}14`, padding: '4px 12px', borderRadius: 999, marginTop: 8 }}>
                           {evalResult.flagged ? 'Invalid Letter' : evalResult.riskLabel}
@@ -1081,7 +1082,7 @@ function Submission() {
                       <p style={{ ...body, fontSize: '0.74rem', color: MUTED, marginTop: 2 }}>Apple Scholars · Rodriguez, Rizal</p>
                     </div>
                     <div className="mb-5 space-y-1">
-                      {[['Name', info.name], ['Age', info.age ? `${info.age} years old` : ''], ['Year', info.year], ['Course', info.course], ['School', info.school], ['Date', info.date]].map(([l, v]) => v ? (
+                      {[['Name', info.name], ['Age', info.age ? `${info.age} years old` : ''], ['Year', info.year], ['Course', info.course], ['School', info.school], ['Date', formatDateOnly(info.date)]].map(([l, v]) => v ? (
                         <div key={l} className="flex gap-2">
                           <span style={{ ...body, fontSize: '0.82rem', fontWeight: 700, color: '#3f2f28', minWidth: 52, flexShrink: 0 }}>{l}:</span>
                           <span style={{ ...body, fontSize: '0.82rem', color: MUTED, wordBreak: 'break-word' }}>{v}</span>

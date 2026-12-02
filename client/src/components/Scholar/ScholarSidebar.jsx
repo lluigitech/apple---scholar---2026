@@ -10,6 +10,7 @@ import {
   CalendarDays,
   Settings,
   ClipboardList,
+  Trophy,
 } from 'lucide-react';
 import appleLogo from '../../assets/logo/applelogo.png';
 
@@ -56,6 +57,7 @@ const ScholarSidebar = ({ isOpen, onClose, collapsed = false }) => {
       group: 'Overview',
       items: [
         { name: 'Dashboard', path: '/scholar', icon: LayoutDashboard },
+        { name: 'Letter Leaderboard', path: '/scholar/leaderboard', icon: Trophy },
         { name: 'Announcements', path: '/scholar/announcements', icon: ClipboardList },
       ],
     },

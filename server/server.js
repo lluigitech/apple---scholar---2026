@@ -668,8 +668,9 @@ const initializeDatabase = () => {
         console.log('✅ previously approved submissions moved into Reports');
         await ensureIndexes(db, 'submissions', {
             idx_submissions_scholar_id: ['scholar_id'],
+            idx_submissions_monthly_leaderboard: ['submission_type', 'status', 'submitted_at', 'finalized_at'],
         });
-        console.log('✅ submissions.scholar_id index ensured');
+        console.log('✅ submission indexes ensured');
         return true;
     }).catch((migrationError) => {
         console.error('Failed to migrate submissions schema or legacy records:', migrationError.message);

@@ -42,6 +42,7 @@ import AdminSettings from './pages/Admin/AdminSettings';
 // 📂 Scholar Pages
 import ScholarLayout from './components/Scholar/ScholarLayout';
 import ScholarDashboard from './pages/Scholar/ScholarDashboard';
+import MonthlyLetterLeaderboard from './pages/Scholar/MonthlyLetterLeaderboard';
 import Submission from './pages/Scholar/Submission';
 import ScholarAnnouncements from './pages/Scholar/ScholarAnnouncements';
 import DutyParticipation from './pages/Scholar/DutyParticipation';
@@ -65,14 +66,26 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
   return children;
 };
 
+const ROLE_HOME = {
+  admin: '/admin',
+  officer: '/officer',
+  scholar: '/scholar',
+};
+
+const LoginRoute = () => {
+  const role = localStorage.getItem('role')?.toLowerCase();
+  const roleHome = ROLE_HOME[role];
+  if (!localStorage.getItem('token') || !roleHome) return <Login />;
+  if (localStorage.getItem('must_change_password') === 'true') {
+    return <Navigate to="/account/setup" replace />;
+  }
+  return <Navigate to={roleHome} replace />;
+};
+
 const AccountSetupRoute = () => {
   const role = localStorage.getItem('role')?.toLowerCase();
   const token = localStorage.getItem('token');
-  const roleHome = {
-    admin: '/admin',
-    officer: '/officer',
-    scholar: '/scholar',
-  };
+  const roleHome = ROLE_HOME;
   if (!token || !roleHome[role]) return <Navigate to="/login" replace />;
   if (localStorage.getItem('must_change_password') !== 'true') return <Navigate to={roleHome[role]} replace />;
   return role === 'scholar' ? <AccountSetupScholar /> : <AccountSetup />;
@@ -94,7 +107,7 @@ function App() {
         <Routes>
           {/* Public */}
           <Route path="/" element={<LandingPage />} />
-          <Route path="/login" element={<Login />} />
+          <Route path="/login" element={<LoginRoute />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
           <Route path="/account/setup" element={<AccountSetupRoute />} />
           <Route path="/privacy" element={<LegalInfoPage />} />
@@ -147,6 +160,11 @@ function App() {
           <Route path="/admin/reports" element={
             <ProtectedRoute allowedRoles="admin">
               <AdminLayout><AdminReports /></AdminLayout>
+            </ProtectedRoute>
+          } />
+          <Route path="/admin/letter-leaderboard" element={
+            <ProtectedRoute allowedRoles="admin">
+              <AdminLayout><MonthlyLetterLeaderboard /></AdminLayout>
             </ProtectedRoute>
           } />
           <Route path="/admin/reports/:month/:yearLevel" element={
@@ -223,6 +241,7 @@ function App() {
             </ProtectedRoute>
           }>
             <Route index element={<ScholarDashboard />} />
+            <Route path="leaderboard" element={<MonthlyLetterLeaderboard />} />
             <Route path="submission" element={<Submission />} />
             <Route path="checklist" element={<RequirementsChecklist />} />
             <Route path="announcements" element={<ScholarAnnouncements />} />

@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react';
+import { formatDateOnly } from '../../../utils/dateOnly';
 import {
     CheckCircle,
     Check,
@@ -144,7 +145,7 @@ const SubmittedView = ({ info, body: letterBody, media, record, statusError, onN
         { label: 'Year Level', value: info.year, icon: GraduationCap },
         { label: info.track_strand ? 'Track / Strand' : 'Course', value: info.track_strand || info.course, icon: BookOpen },
         { label: 'School', value: info.school, icon: Building2 },
-        { label: 'Date', value: info.date, icon: Calendar },
+        { label: 'Date', value: formatDateOnly(info.date), icon: Calendar },
     ];
 
     const summaryCards = [
