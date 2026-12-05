@@ -1,4 +1,6 @@
 import { BrowserRouter as Router, Routes, Route, Navigate, useParams } from 'react-router-dom';
+import AuthProvider from './context/AuthProvider';
+import { ROLE_HOME, useAuth } from './context/auth';
 import LandingPage from './pages/LandingPage';
 import Login from './pages/Login';
 import AccountSetupScholar from './pages/AccountSetupScholar';
@@ -51,43 +53,52 @@ import RequirementsChecklist from './pages/Scholar/RequirementsChecklist';
 import ScholarGrades from './components/Scholar/SubmissionPage/ScholarGrades';
 import OfflineIndicator from './components/shared/OfflineIndicator';
 
+const SessionStatus = ({ message, onRetry }) => (
+  <div role="status" className="min-h-screen flex flex-col items-center justify-center gap-3 p-6 text-center">
+    <p>{message}</p>
+    {onRetry && <button type="button" onClick={onRetry} className="underline">Retry</button>}
+  </div>
+);
+
 // 🔒 Route Guard
 const ProtectedRoute = ({ children, allowedRoles }) => {
-  const role = localStorage.getItem('role');
-  const token = localStorage.getItem('token');
-  if (!token || !role) return <Navigate to="/login" replace />;
-  if (localStorage.getItem('must_change_password') === 'true') {
+  const { status, user, refreshSession } = useAuth();
+  if (status === 'checking') return <SessionStatus message="Verifying your session..." />;
+  if (status === 'unavailable') {
+    return <SessionStatus message="Unable to verify your session. Check your connection and try again." onRetry={refreshSession} />;
+  }
+  if (status !== 'authenticated' || !user) return <Navigate to="/login" replace />;
+  if (user.must_change_password) {
     return <Navigate to="/account/setup" replace />;
   }
+  const role = user.role?.toLowerCase();
   const allowed = Array.isArray(allowedRoles)
-    ? allowedRoles.map(r => r.toLowerCase()).includes(role.toLowerCase())
-    : role.toLowerCase() === allowedRoles.toLowerCase();
-  if (!allowed) return <Navigate to="/login" replace />;
+    ? allowedRoles.map(r => r.toLowerCase()).includes(role)
+    : role === allowedRoles.toLowerCase();
+  if (!allowed) return <Navigate to={ROLE_HOME[role] || '/'} replace />;
   return children;
 };
 
-const ROLE_HOME = {
-  admin: '/admin',
-  officer: '/officer',
-  scholar: '/scholar',
-};
-
 const LoginRoute = () => {
-  const role = localStorage.getItem('role')?.toLowerCase();
-  const roleHome = ROLE_HOME[role];
-  if (!localStorage.getItem('token') || !roleHome) return <Login />;
-  if (localStorage.getItem('must_change_password') === 'true') {
+  const { status, user } = useAuth();
+  if (status === 'checking') return <SessionStatus message="Verifying your session..." />;
+  if (status === 'unavailable') return <Login />;
+  if (status !== 'authenticated' || !user) return <Login />;
+  if (user.must_change_password) {
     return <Navigate to="/account/setup" replace />;
   }
+  const roleHome = ROLE_HOME[user.role?.toLowerCase()];
+  if (!roleHome) return <Login />;
   return <Navigate to={roleHome} replace />;
 };
 
 const AccountSetupRoute = () => {
-  const role = localStorage.getItem('role')?.toLowerCase();
-  const token = localStorage.getItem('token');
-  const roleHome = ROLE_HOME;
-  if (!token || !roleHome[role]) return <Navigate to="/login" replace />;
-  if (localStorage.getItem('must_change_password') !== 'true') return <Navigate to={roleHome[role]} replace />;
+  const { status, user, refreshSession } = useAuth();
+  if (status === 'checking') return <SessionStatus message="Verifying your session..." />;
+  if (status === 'unavailable') return <SessionStatus message="Unable to verify your session. Check your connection and try again." onRetry={refreshSession} />;
+  const role = user?.role?.toLowerCase();
+  if (status !== 'authenticated' || !user || !ROLE_HOME[role]) return <Navigate to="/login" replace />;
+  if (!user.must_change_password) return <Navigate to={ROLE_HOME[role]} replace />;
   return role === 'scholar' ? <AccountSetupScholar /> : <AccountSetup />;
 };
 
@@ -104,6 +115,7 @@ function App() {
     <div className="min-h-screen font-sans selection:bg-cyan-500/30">
       <OfflineIndicator />
       <Router>
+        <AuthProvider>
         <Routes>
           {/* Public */}
           <Route path="/" element={<LandingPage />} />
@@ -254,6 +266,7 @@ function App() {
           {/* Fallback */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </AuthProvider>
       </Router>
     </div>
   );

@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/auth';
 import {
   Search, CheckCircle2, XCircle, Clock, FileText, GraduationCap,
   School, FolderOpen, Download, Eye,
@@ -316,6 +317,7 @@ const ActionButtons = ({ category, item, d, onPreview, onViewLetter, pdfBusy }) 
 // ────────────────────────────────────────────────────────────
 const OfficerManualValidation = () => {
   const navigate = useNavigate();
+  const { logout } = useAuth();
   const [scholars, setScholars] = useState([]);
   const [assignedYearLevels, setAssignedYearLevels] = useState([]);
   const [taskCompliance, setTaskCompliance] = useState([]);
@@ -576,9 +578,9 @@ const OfficerManualValidation = () => {
           <div role="alert" className="flex flex-col items-start gap-3 rounded-2xl px-4 py-4" style={{ background: '#FEF2F2', border: '1px solid #FECACA', color: DANGER }}>
             <p style={{ ...sans, fontSize: '0.82rem', fontWeight: 700 }}>Could not load live submissions: {fetchError}</p>
             <button
-              onClick={() => {
+              onClick={async () => {
                 if (authFailure) {
-                  ['token', 'role', 'name', 'email', 'id', 'scholar_id', 'must_change_password'].forEach(key => localStorage.removeItem(key));
+                  await logout();
                   navigate('/login', { replace: true });
                   return;
                 }

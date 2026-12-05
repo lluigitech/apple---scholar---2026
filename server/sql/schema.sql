@@ -21,6 +21,12 @@ CREATE TABLE IF NOT EXISTS users (
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+CREATE TABLE IF NOT EXISTS auth_token_revocations (
+  token_id CHAR(64) NOT NULL PRIMARY KEY,
+  expires_at BIGINT UNSIGNED NOT NULL,
+  INDEX idx_auth_token_revocations_expiry (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS admin_preferences (
   user_id INT PRIMARY KEY,
   settings_json LONGTEXT NOT NULL,
@@ -337,6 +343,10 @@ CREATE TABLE IF NOT EXISTS duty_attendance (
   check_out_at DATETIME DEFAULT NULL,
   is_makeup TINYINT DEFAULT 0
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+UPDATE duty_attendance
+SET status = 'absent'
+WHERE LOWER(TRIM(status)) = 'excused';
 
 CREATE TABLE IF NOT EXISTS duty_makeup_permissions (
   id INT AUTO_INCREMENT PRIMARY KEY,

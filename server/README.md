@@ -1,5 +1,12 @@
 # Server operations
 
+## Authentication configuration
+
+Set `JWT_SECRET` to a strong, private random value in the server environment.
+Authentication and password-reset endpoints fail closed when it is missing; the
+server does not use a predictable source-code fallback. Protect the secret and
+do not reuse it across unrelated deployments.
+
 ## Private Cloudflare R2 file storage
 
 The server supports Cloudinary (the default) and private Cloudflare R2 storage. Keep

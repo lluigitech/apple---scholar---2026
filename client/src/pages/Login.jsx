@@ -3,6 +3,7 @@ import { useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Mail, Lock, AlertCircle, ShieldCheck, UserRound } from 'lucide-react';
+import { ROLE_HOME, useAuth } from '../context/auth';
 
 // Official Apple Scholar logo — also the way back to the landing page
 import appleLogo from '../assets/logo/applelogo.png';
@@ -46,6 +47,7 @@ const Login = () => {
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState('');
     const navigate = useNavigate();
+    const { acceptLogin } = useAuth();
 
     const handleLogin = async (e) => {
         e.preventDefault();
@@ -55,6 +57,11 @@ const Login = () => {
             const res = await axios.post(`${API_ORIGIN}/api/login`, { loginId, email, password });
             if (res.data.status === "Success") {
                 const userRole = res.data.role.toLowerCase().trim();
+                const roleHome = ROLE_HOME[userRole];
+                if (!roleHome) {
+                    setError('Your account role does not have a portal configured. Contact an administrator.');
+                    return;
+                }
                 localStorage.setItem('token', res.data.token);
                 localStorage.setItem('role', userRole);
                 localStorage.setItem('name', res.data.name);
@@ -72,13 +79,13 @@ const Login = () => {
                     localStorage.removeItem('must_change_password');
                 }
 
-                const rolesMapping = {
-                    admin: '/admin',
-                    scholar: '/scholar',
-                    officer: '/officer',
-                };
+                acceptLogin({
+                    ...res.data,
+                    role: userRole,
+                    must_change_password: Boolean(res.data.must_change_password),
+                });
                 navigate(
-                    res.data.must_change_password ? '/account/setup' : (rolesMapping[userRole] || '/scholar'),
+                    res.data.must_change_password ? '/account/setup' : roleHome,
                     { replace: true }
                 );
             } else {

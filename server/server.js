@@ -680,10 +680,16 @@ const initializeDatabase = () => {
     ensureColumns(db, 'duty_attendance', {
         check_out_at: 'DATETIME DEFAULT NULL',
         marked_by_id: 'INT DEFAULT NULL',
-    }).then(() => ensureIndexes(db, 'duty_attendance', {
-        idx_duty_attendance_scholar_id: ['scholar_id'],
-    })).then(() => {
-        console.log('✅ duty_attendance metadata and scholar_id index ensured');
+    }).then(async () => {
+        await ensureIndexes(db, 'duty_attendance', {
+            idx_duty_attendance_scholar_id: ['scholar_id'],
+        });
+        await runQuery(db, `
+            UPDATE duty_attendance
+            SET status = 'absent'
+            WHERE LOWER(TRIM(status)) = 'excused'
+        `);
+        console.log('✅ duty_attendance schema ensured and legacy excused records migrated to absent');
     }).catch((migrationError) => {
         console.error('Failed to ensure duty_attendance schema:', migrationError.message);
     });

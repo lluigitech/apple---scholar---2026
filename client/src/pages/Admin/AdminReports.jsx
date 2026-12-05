@@ -502,7 +502,7 @@ export default function AdminReports() {
 
     const attendanceCounts = attendanceData.reduce((counts, record) => {
       const rawStatus = record.status || 'absent';
-      const status = rawStatus === 'excused' ? 'absent' : rawStatus;
+      const status = String(rawStatus || '').trim().toLowerCase() === 'excused' ? 'absent' : rawStatus;
       counts[status] = (counts[status] || 0) + 1;
       return counts;
     }, { present: 0, late: 0, absent: 0 });

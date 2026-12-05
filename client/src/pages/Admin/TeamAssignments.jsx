@@ -789,14 +789,14 @@ const TeamAssignments = () => {
 
         <AdminPageHeader
           title="Access Control"
-          description="Assign year levels to control scholar visibility, and scholar groups to control officer duty access."
+          description="Assign year levels to control scholar visibility, and officer groups to control officer duty access."
           className="mb-6"
         />
 
         {/* KPI row */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-5" style={{ marginBottom: 24 }}>
           <KpiCard icon={ShieldCheck} label="Total Officers" value={officerStats.totalOfficers} />
-          <KpiCard icon={Folder} label="Scholar Groups" value={groupStats.totalGroups} />
+          <KpiCard icon={Folder} label="Officer Groups" value={groupStats.totalGroups} />
           <KpiCard icon={GraduationCap} label="Year Levels Covered" value={officerStats.levelsCovered} />
         </div>
 

@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { AlertCircle, Eye, EyeOff, KeyRound, ShieldCheck, UserRound } from 'lucide-react';
 import { API_ORIGIN } from '../utils/apiConfig.js';
 import { getPasswordRequirementError, isValidPassword } from '../utils/passwordPolicy.js';
+import { useAuth } from '../context/auth';
 
 // Official Apple Scholar logo — also the way back to the landing page
 import appleLogo from '../assets/logo/applelogo.png';
@@ -30,6 +31,7 @@ const sans = { fontFamily: "'Inter', 'Segoe UI', sans-serif" };
 
 const AccountSetup = () => {
     const navigate = useNavigate();
+    const { refreshSession } = useAuth();
     const [profile, setProfile] = useState({ login_id: '', full_name: '', email: '', role: '' });
     const [currentPassword, setCurrentPassword] = useState('');
     const [newPassword, setNewPassword] = useState('');
@@ -79,6 +81,7 @@ const AccountSetup = () => {
             localStorage.removeItem('must_change_password');
             localStorage.setItem('name', profile.full_name.trim());
             localStorage.setItem('email', profile.email.trim());
+            await refreshSession();
             navigate(ROLE_HOME[profile.role] || '/login', { replace: true });
         } catch (requestError) {
             setError(requestError.response?.data?.error || 'Unable to save your account setup.');

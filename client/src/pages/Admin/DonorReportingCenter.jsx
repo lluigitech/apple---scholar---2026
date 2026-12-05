@@ -346,11 +346,11 @@ const DUTY_STATUS_STYLES = {
   present: { label: 'Present', color: '#236B3B', background: '#E8F4EA' },
   late: { label: 'Late', color: '#9A5B00', background: '#FFF3D6' },
   absent: { label: 'Absent', color: '#A12A2A', background: '#FCE8E6' },
-  excused: { label: 'Excused', color: '#625A50', background: '#F0ECE6' },
 };
 
 const dutyStatusKey = (status) => {
   const normalized = String(status || '').trim().toLowerCase();
+  if (normalized === 'excused') return 'absent';
   return Object.prototype.hasOwnProperty.call(DUTY_STATUS_STYLES, normalized) ? normalized : null;
 };
 
@@ -415,7 +415,7 @@ const DutyGroupModal = ({ group, month, onClose }) => (
           <table style={{ width: '100%', minWidth: 620, borderCollapse: 'collapse', textAlign: 'left' }}>
             <thead>
               <tr style={{ background: BG }}>
-                {['Scholar', 'Year Level', 'Present', 'Late', 'Absent', 'Excused'].map((heading) => (
+                {['Scholar', 'Year Level', 'Present', 'Late', 'Absent'].map((heading) => (
                   <th key={heading} style={{ ...body, fontSize: '0.68rem', color: MUTED, padding: '10px 12px', whiteSpace: 'nowrap' }}>{heading}</th>
                 ))}
               </tr>
@@ -452,7 +452,7 @@ const Skeleton = ({ w = '100%', h = 14, r = 8, style }) => (
 );
 
 const PageSkeleton = () => (
-  <div aria-busy="true" aria-label="Loading donor reporting data">
+  <div aria-busy="true" aria-label="Loading sponsorship reporting data">
     <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
       <div><Skeleton w={110} h={10} /><Skeleton w={300} h={28} style={{ marginTop: 10 }} /><Skeleton w={380} h={12} style={{ marginTop: 10 }} /></div>
       <Skeleton w={420} h={44} r={12} />
@@ -598,7 +598,7 @@ const DonorReportModal = ({ row, month, onClose }) => {
         >
           <div>
             <p style={{ ...body, color: BRONZE, fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
-              Donor Impact Report
+              Scholar Sponsorship Impact Report
             </p>
             <h2 style={{ ...display, fontSize: '1.55rem', marginTop: 4, color: INK }}>{row.scholar || 'Scholar'}</h2>
             <p style={{ ...body, color: MUTED, fontSize: '0.85rem', marginTop: 2 }}>
@@ -747,7 +747,7 @@ const DonorReportModal = ({ row, month, onClose }) => {
                 ) : report.duty_attendance.length ? (
                   <div className="space-y-2">
                     {report.duty_attendance.map((attendance) => {
-                      const status = String(attendance.status || 'not_marked').toLowerCase();
+                      const status = dutyStatusKey(attendance.status) || String(attendance.status || 'not_marked').toLowerCase();
                       const statusStyle = status === 'present'
                         ? { color: '#28633B', borderColor: '#B8D7BE', background: '#EEF7F0' }
                         : status === 'absent'
@@ -787,7 +787,7 @@ const DonorReportModal = ({ row, month, onClose }) => {
 
               <div style={{ marginTop: '1.6rem', paddingTop: '1.2rem', borderTop: `1px solid ${BORDER}`, textAlign: 'center' }}>
                 <div style={{ ...display, fontSize: '1rem', color: PRIMARY_DEEP }}>Apple Scholar Foundation</div>
-                <div style={{ ...body, fontSize: '0.72rem', color: MUTED, letterSpacing: '0.04em', marginTop: 2 }}>Official Donor Progress Report</div>
+                <div style={{ ...body, fontSize: '0.72rem', color: MUTED, letterSpacing: '0.04em', marginTop: 2 }}>Official Sponsored Scholar Progress Report</div>
               </div>
             </>
           )}
@@ -889,7 +889,7 @@ const DonorReportModal = ({ row, month, onClose }) => {
 };
 
 // ---------------------------------------------------------------------------
-// Monthly Donor Summary Report — print-friendly (A4 portrait) executive summary
+// Monthly Sponsorship Impact Report — print-friendly (A4 portrait) executive summary
 // for every scholar in the selected month. Uses only data already fetched.
 // ---------------------------------------------------------------------------
 
@@ -1005,14 +1005,14 @@ const MonthlyReportModal = ({
       pdf.setFont('times', 'bold');
       pdf.setFontSize(20);
       pdf.setTextColor(255, 255, 255);
-      pdf.text('Monthly Donor Summary Report', margin + 18, y + 48);
+      pdf.text('Monthly Sponsorship Impact Report', margin + 18, y + 48);
       pdf.setFont('helvetica', 'normal');
       pdf.setFontSize(10);
       pdf.setTextColor(243, 233, 221);
       pdf.text(monthLabel, margin + 18, y + 67);
       y += 101;
 
-      addParagraph('Prepared for Donor Partners', { size: 9, color: [138, 122, 104], after: 12 });
+      addParagraph('Prepared for Sponsors', { size: 9, color: [138, 122, 104], after: 12 });
 
       const cardGap = 12;
       const cardWidth = (contentWidth - cardGap) / 2;
@@ -1039,7 +1039,7 @@ const MonthlyReportModal = ({
       });
       y += cardHeight + 22;
 
-      addSectionTitle('Donor Summary');
+      addSectionTitle('Sponsorship Summary');
       addParagraph(narrative, { size: 9, lineHeight: 14 });
 
       addSectionTitle('Impact Overview');
@@ -1110,9 +1110,9 @@ const MonthlyReportModal = ({
       }
 
       const safeMonth = String(month || 'report').replace(/[^0-9-]/g, '');
-      pdf.save(`monthly-donor-summary-${safeMonth}.pdf`);
+      pdf.save(`monthly-sponsorship-impact-${safeMonth}.pdf`);
     } catch (error) {
-      console.error('Failed to export monthly donor report:', error);
+      console.error('Failed to export monthly sponsorship report:', error);
       setExportError('Unable to download the PDF. Please try again.');
     } finally {
       setExportingPdf(false);
@@ -1155,7 +1155,7 @@ const MonthlyReportModal = ({
         >
           <div>
             <p style={{ ...body, color: BRONZE, fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
-              Monthly Donor Summary Report
+              Monthly Sponsorship Impact Report
             </p>
             <h2 style={{ ...display, fontSize: '1.4rem', marginTop: 4, color: INK }}>{monthLabel}</h2>
           </div>
@@ -1197,11 +1197,11 @@ const MonthlyReportModal = ({
           <div className="monthly-report-page" style={{ ...REPORT_PAGE, marginBottom: 20 }}>
             <div style={{ background: PRIMARY, borderRadius: 14, padding: '22px 26px', color: '#fff' }}>
               <p style={{ ...body, fontSize: '0.72rem', letterSpacing: '0.1em', textTransform: 'uppercase', color: '#E7D8C7' }}>Apple Scholar Foundation</p>
-              <h1 style={{ ...display, fontSize: '1.8rem', marginTop: 10, lineHeight: 1.15 }}>Monthly Donor Summary Report</h1>
+              <h1 style={{ ...display, fontSize: '1.8rem', marginTop: 10, lineHeight: 1.15 }}>Monthly Sponsorship Impact Report</h1>
               <p style={{ ...body, fontSize: '0.85rem', marginTop: 10, color: '#F3E9DD' }}>{monthLabel}</p>
             </div>
 
-            <p style={{ ...body, fontSize: '0.8rem', color: MUTED, marginTop: 18 }}>Prepared for Donor Partners</p>
+            <p style={{ ...body, fontSize: '0.8rem', color: MUTED, marginTop: 18 }}>Prepared for Sponsors</p>
 
             <div className="grid grid-cols-2 gap-3" style={{ marginTop: 16 }}>
               {kpis.map((kpi) => (
@@ -1214,7 +1214,7 @@ const MonthlyReportModal = ({
             </div>
 
             <section style={{ background: BG, border: `1px solid ${BORDER}`, borderRadius: 12, padding: '14px 16px', marginTop: 20 }}>
-              <h2 style={{ ...display, fontSize: '1.05rem', color: INK, marginBottom: 6 }}>Donor Summary</h2>
+              <h2 style={{ ...display, fontSize: '1.05rem', color: INK, marginBottom: 6 }}>Sponsorship Summary</h2>
               <p style={{ ...body, fontSize: '0.84rem', color: INK, lineHeight: 1.7 }}>{narrative}</p>
             </section>
           </div>
@@ -1252,7 +1252,7 @@ const MonthlyReportModal = ({
 
             <div style={{ marginTop: '2rem', paddingTop: '1.2rem', borderTop: `1px solid ${BORDER}`, textAlign: 'center' }}>
               <div style={{ ...display, fontSize: '1rem', color: PRIMARY_DEEP }}>Apple Scholar Foundation</div>
-              <div style={{ ...body, fontSize: '0.72rem', color: MUTED, letterSpacing: '0.04em', marginTop: 2 }}>Official Monthly Donor Summary Report</div>
+              <div style={{ ...body, fontSize: '0.72rem', color: MUTED, letterSpacing: '0.04em', marginTop: 2 }}>Official Monthly Sponsorship Impact Report</div>
             </div>
           </div>
         </div>
@@ -1290,7 +1290,7 @@ const DonorReportingCenter = () => {
       setRows(Array.isArray(res.data?.data) ? res.data.data : []);
     } catch (err) {
       setRows([]);
-      setError(err.response?.data?.message || 'Unable to load donor overview.');
+      setError(err.response?.data?.message || 'Unable to load sponsorship overview.');
     } finally {
       setLoading(false);
     }
@@ -1474,8 +1474,8 @@ const DonorReportingCenter = () => {
         ) : (
           <>
             <AdminPageHeader
-              title="Sponsored Reporting"
-              description="Monthly scholarship impact, scholar progress, and donor-ready reports."
+              title="Scholar Sponsorship Reporting Center"
+              description="Monthly scholarship impact, scholar progress, and sponsor-ready reports."
               className="mb-5"
               actions={
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end w-full lg:w-auto">
@@ -1501,7 +1501,7 @@ const DonorReportingCenter = () => {
               </div>
             )}
 
-            {/* Monthly Donor Summary */}
+            {/* Monthly Sponsorship Impact Report */}
             <section
               style={{
                 ...surfaceCard, background: 'rgba(109,33,64,0.05)', borderColor: 'rgba(109,33,64,0.18)',
@@ -1513,11 +1513,11 @@ const DonorReportingCenter = () => {
                 <IconBadge icon={FileText} />
                 <div style={{ minWidth: 0 }}>
                   <div className="flex items-baseline gap-3 flex-wrap">
-                    <h2 style={{ ...display, fontSize: '1.1rem', color: INK }}>Monthly Donor Summary</h2>
+                    <h2 style={{ ...display, fontSize: '1.1rem', color: INK }}>Monthly Sponsorship Impact Report</h2>
                     <span style={{ ...body, fontSize: '0.78rem', color: PRIMARY, fontWeight: 600 }}>{formatMonthLabel(month)}</span>
                   </div>
                   <p style={{ ...body, fontSize: '0.8rem', color: MUTED, marginTop: 3, maxWidth: 620, lineHeight: 1.55 }}>
-                    Generate a donor-ready report with the same document task progress and duty group attendance shown below.
+                    Generate a sponsor-ready report with the same document task progress and duty group attendance shown below.
                   </p>
                 </div>
               </div>

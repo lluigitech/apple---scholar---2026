@@ -184,18 +184,22 @@ test('dashboard summary preserves actual aggregate counts and distinct assignmen
   const dutyQuery = captured.find((query) => query.sql.includes('FROM duties'));
   assert.match(dutyQuery.sql, /SELECT DISTINCT dga\.duty_id, sgm\.scholar_id/);
   const dutyAttendanceQuery = captured.find((query) => query.sql.includes('FROM duty_attendance AS attendance'));
-  assert.match(dutyAttendanceQuery.sql, /attendance\.status\) IN \('absent', 'excused'\)/);
+  assert.match(dutyAttendanceQuery.sql, /LOWER\(TRIM\(attendance\.status\)\) IN \('absent', 'excused'\)/);
   const submissionQuery = captured.find((query) => query.sql.includes('FROM submissions'));
-  assert.match(submissionQuery.sql, /quality_score >= 90/);
+  assert.match(submissionQuery.sql, /quality_score BETWEEN 90 AND 100/);
   assert.match(submissionQuery.sql, /quality_score >= 75 AND quality_score < 90/);
   assert.match(submissionQuery.sql, /quality_score >= 50 AND quality_score < 75/);
   assert.match(submissionQuery.sql, /quality_score < 50/);
+  assert.match(submissionQuery.sql, /submission_type = 'letter' AND LOWER\(status\) = 'approved'/);
+  assert.match(submissionQuery.sql, /finalized_at IS NOT NULL/);
   assert.match(submissionQuery.sql, /submission_type = 'letter' AND sentiment_score > 0/);
   const monthlyScoreQuery = captured.find((query) => query.sql.includes('FROM submissions s'));
   assert.match(monthlyScoreQuery.sql, /DATE_FORMAT\(s\.submitted_at, '%Y-%m'\)/);
   assert.match(monthlyScoreQuery.sql, /u\.year_level/);
   assert.match(monthlyScoreQuery.sql, /s\.submission_type = 'letter'/);
-  assert.match(monthlyScoreQuery.sql, /s\.quality_score IS NOT NULL/);
+  assert.match(monthlyScoreQuery.sql, /LOWER\(s\.status\) = 'approved'/);
+  assert.match(monthlyScoreQuery.sql, /s\.finalized_at IS NOT NULL/);
+  assert.match(monthlyScoreQuery.sql, /s\.quality_score BETWEEN 0 AND 100/);
 });
 
 test('dashboard summary returns an error when an aggregate query fails', async () => {

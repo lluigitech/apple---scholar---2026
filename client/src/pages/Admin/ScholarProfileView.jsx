@@ -54,7 +54,6 @@ const badgeMap = {
     present:  { color: SUCCESS, Icon: CheckCircle, label: 'Present' },
     late:     { color: WARNING, Icon: Clock,       label: 'Late' },
     absent:   { color: DANGER,  Icon: XCircle,     label: 'Absent' },
-    excused:  { color: MUTED,   Icon: CheckCircle, label: 'Excused' },
 };
 
 const formatYearLevelLabel = (value) => {
@@ -568,7 +567,6 @@ const ScholarProfileView = () => {
             'Present Duties': attSummary.present ?? 0,
             'Late Duties': attSummary.late ?? 0,
             'Absent Duties': attSummary.absent ?? 0,
-            'Excused Duties': attSummary.excused ?? 0,
             'Compliance Service Hours': totalService,
             'Approved Submissions': approvedSubs,
             'Total Submissions': totalSubs,
@@ -887,7 +885,7 @@ const ScholarProfileView = () => {
             addSection('Compliance Details');
             [
                 ['Submissions Approved', `${approvedSubs} of ${totalSubs}`],
-                ['Attendance', `${attSummary.present || 0} present, ${attSummary.late || 0} late, ${attSummary.absent || 0} absent, ${attSummary.excused || 0} excused out of ${attSummary.total || 0} duties`],
+                ['Attendance', `${attSummary.present || 0} present, ${attSummary.late || 0} late, ${attSummary.absent || 0} absent out of ${attSummary.total || 0} duties`],
                 ['Service Hours Reported', `${totalService} hours`],
                 ['Academic Semesters Passed', `${passedSems} of ${totalSems}`],
             ].forEach(([label, value]) => addText(`${label}: ${value}`));
@@ -1135,12 +1133,11 @@ const ScholarProfileView = () => {
                         </div>
 
                         <Panel icon={Calendar} title="Duty attendance" subtitle="Totals and the three latest duties.">
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-5">
                                 {[
                                     ['Present', attSummary.present, SUCCESS],
                                     ['Late', attSummary.late, WARNING],
                                     ['Absent', attSummary.absent, DANGER],
-                                    ['Excused', attSummary.excused, MUTED],
                                 ].map(([label, count, color]) => (
                                     <div key={label} className="rounded-xl px-3.5 py-3" style={{ background: `${color}0F` }}>
                                         <p style={{ ...sans, fontSize: '0.78rem', color: MUTED }}>{label}</p>
@@ -1480,7 +1477,6 @@ const ScholarProfileView = () => {
                                 ['Present', attSummary.present || 0, SUCCESS],
                                 ['Late', attSummary.late || 0, WARNING],
                                 ['Absent', attSummary.absent || 0, DANGER],
-                                ['Excused', attSummary.excused || 0, MUTED],
                             ].map(([label, count, color]) => (
                                 <span key={label} className="px-2.5 py-1 rounded-full" style={{ ...numeric, fontSize: '0.75rem', fontWeight: 700, background: `${color}14`, color }}>{count} {label}</span>
                             ))}

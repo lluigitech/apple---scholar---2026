@@ -4,6 +4,7 @@ import { AlertCircle, ArrowRight, Eye, EyeOff, KeyRound, ShieldCheck, UserRound 
 import { useNavigate } from 'react-router-dom';
 import { getEducationStage } from '../utils/educationStage';
 import { getPasswordRequirementError, isValidPassword } from '../utils/passwordPolicy.js';
+import { useAuth } from '../context/auth';
 
 // Official Apple Scholar logo — also the way back to the landing page
 import appleLogo from '../assets/logo/applelogo.png';
@@ -102,6 +103,7 @@ const LogoButton = ({ onClick }) => (
 
 const New = () => {
     const navigate = useNavigate();
+    const { refreshSession } = useAuth();
     const [details, setDetails] = useState(initialDetails);
     const [currentPassword, setCurrentPassword] = useState('');
     const [newPassword, setNewPassword] = useState('');
@@ -181,6 +183,7 @@ const New = () => {
             localStorage.removeItem('must_change_password');
             localStorage.setItem('name', details.full_name);
             localStorage.setItem('email', details.email);
+            await refreshSession();
             setIsComplete(true);
         } catch (requestError) {
             setError(requestError.response?.data?.error || requestError.response?.data?.message || 'Unable to finish account setup. Please check your details and try again.');

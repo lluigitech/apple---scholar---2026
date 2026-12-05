@@ -32,6 +32,34 @@ const invoke = async (body) => {
 
 const validSummary = {
     month: currentMonth,
+    periodStatus: 'in_progress',
+    comparisonDeltas: {
+        scholarRegistrations: -1,
+        approvedReviews: 1,
+        rejectedReviews: 0,
+        positiveSentimentSharePercentagePoints: 5,
+        negativeSentimentSharePercentagePoints: -5,
+        approvalRatePercentagePoints: 10,
+        attendanceRatePercentagePoints: null,
+        averageScorePercentagePoints: 3,
+        requirementSubmissionRatePercentagePoints: -2,
+    },
+    previousMonth: {
+        month: previousMonth,
+        scholarRegistrations: 2,
+        sentiment: { analyzedSubmissions: 1, positive: 1, neutral: 0, negative: 0 },
+        submissionOutcomes: { accepted: 1, rejected: 0 },
+        attendance: {
+            available: true,
+            records: 2,
+            present: 1,
+            late: 1,
+            absent: 0,
+            attendanceRate: 100,
+        },
+        scoring: { scoredRecords: 1, average: 75 },
+        requirements: { assigned: 2, submitted: 1, notSubmitted: 1, submissionRate: 50 },
+    },
     overview: {
         totalScholars: 3,
         averageCompliance: 62,
@@ -48,7 +76,9 @@ const validSummary = {
         monthly: [{ month: currentMonth, positive: 1, neutral: 0, negative: 1 }],
     },
     submissionOutcomes: { accepted: 2, rejected: 0 },
+    requirements: { assigned: 4, submitted: 3, notSubmitted: 1, submissionRate: 75 },
     attendance: {
+        available: true,
         records: 3,
         present: 2,
         late: 1,
@@ -112,6 +142,43 @@ test('rejects analytics activity from a different month', async (t) => {
     assert.deepEqual(response.body, { error: 'Invalid analytics summary input.' });
 });
 
+test('rejects a comparison month that is not immediately before the selected month', async (t) => {
+    const originalPost = axios.post;
+    t.after(() => { axios.post = originalPost; });
+    axios.post = async () => { throw new Error('Groq must not be called for a mismatched comparison period.'); };
+
+    const response = await invoke({
+        yearLevel: 'Grade 7',
+        analyticsSummary: {
+            ...validSummary,
+            previousMonth: { ...validSummary.previousMonth, month: currentMonth },
+        },
+    });
+
+    assert.equal(response.statusCode, 400);
+    assert.deepEqual(response.body, { error: 'Invalid analytics summary input.' });
+});
+
+test('rejects invalid month-over-month percentage-point deltas', async (t) => {
+    const originalPost = axios.post;
+    t.after(() => { axios.post = originalPost; });
+    axios.post = async () => { throw new Error('Groq must not be called for invalid comparison deltas.'); };
+
+    const response = await invoke({
+        yearLevel: 'Grade 7',
+        analyticsSummary: {
+            ...validSummary,
+            comparisonDeltas: {
+                ...validSummary.comparisonDeltas,
+                attendanceRatePercentagePoints: 101,
+            },
+        },
+    });
+
+    assert.equal(response.statusCode, 400);
+    assert.deepEqual(response.body, { error: 'Invalid analytics summary input.' });
+});
+
 test('sends only allowlisted aggregate analytics to Groq and returns the narrative', async (t) => {
     preserveEnvironment(t, ['GROQ_API_KEY', 'GROQ_MODEL']);
     const originalPost = axios.post;
@@ -144,6 +211,8 @@ test('sends only allowlisted aggregate analytics to Groq and returns the narrati
     assert.equal(request.url, 'https://api.groq.com/openai/v1/chat/completions');
     assert.equal(request.body.model, 'test-free-model');
     assert.match(request.body.messages[0].content, /English executive narrative/);
+    assert.match(request.body.messages[0].content, /immediately previous month/);
+    assert.match(request.body.messages[0].content, /Use the supplied comparisonDeltas for exact changes/);
     assert.deepEqual(JSON.parse(request.body.messages[1].content), {
         yearLevel: 'Grade 9',
         analyticsSummary: validSummary,

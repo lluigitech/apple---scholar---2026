@@ -48,6 +48,7 @@ router.put   ('/settings/profile', admin.updateAdminProfile);
 router.get   ('/settings', admin.getAdminSettings);
 router.put   ('/settings', admin.updateAdminSettings);
 router.get('/dashboard-summary', adminDashboard.getSummary);
+router.get('/analytics/grade-submissions', admin.getAnalyticsGradeSubmissions);
 router.post('/analytics/executive-recommendations', executiveRecommendations.generate);
 
 // Scholar profile

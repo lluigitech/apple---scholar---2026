@@ -521,7 +521,11 @@ exports.deleteDuty = (req, res) => {
 // ─── MARK SINGLE ATTENDANCE (QR) ─────────────────────────────
 exports.markAttendance = (req, res) => {
     const { id } = req.params;
-    const { scholar_id, status, method } = req.body;
+    const { scholar_id, method } = req.body;
+    const status = String(req.body?.status || '').trim().toLowerCase();
+    if (!scholar_id || !['present', 'late', 'absent'].includes(status)) {
+        return res.status(400).json({ error: 'scholar_id and a valid attendance status are required.' });
+    }
     const markedById = req.user?.id || null;
     const completeAttendanceResponse = (previousStatus, message) => {
         const normalizedStatus = String(status || '').toLowerCase();
@@ -647,8 +651,15 @@ exports.bulkSaveAttendance = (req, res) => {
     const { id } = req.params;
     const { records } = req.body;
 
-    if (!records || records.length === 0) {
+    if (!Array.isArray(records) || records.length === 0) {
         return res.status(400).json({ error: 'No records provided' });
+    }
+    for (const record of records) {
+        const status = String(record?.status || '').trim().toLowerCase();
+        if (!record?.scholar_id || !['present', 'late', 'absent'].includes(status)) {
+            return res.status(400).json({ error: 'Each attendance record must have a scholar_id and a valid status.' });
+        }
+        record.status = status;
     }
 
     let completed = 0;
@@ -754,7 +765,8 @@ exports.getAttendanceSummary = (req, res) => {
         if (err) return res.status(500).json({ error: 'Error fetching summary' });
         const summary = { present: 0, absent: 0 };
         data.forEach(row => {
-            const status = row.status === 'excused' ? 'absent' : row.status;
+            const normalizedStatus = String(row.status || '').trim().toLowerCase();
+            const status = normalizedStatus === 'excused' ? 'absent' : normalizedStatus;
             summary[status] = (summary[status] || 0) + row.count;
         });
         res.json(summary);
@@ -815,7 +827,7 @@ exports.createMakeupPermission = (req, res) => {
     `;
     db.query(sourceSql, [source_duty_id, scholar_id], (sourceErr, sourceRows) => {
         if (sourceErr) return res.status(500).json({ error: 'Error checking source duty attendance' });
-        if (!sourceRows.length || !['absent', 'excused'].includes(String(sourceRows[0].status).toLowerCase())) {
+        if (!sourceRows.length || !['absent', 'excused'].includes(String(sourceRows[0].status).trim().toLowerCase())) {
             return res.status(400).json({ error: 'Scholar must have missed the source duty' });
         }
 

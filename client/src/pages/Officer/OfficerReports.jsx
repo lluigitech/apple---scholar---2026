@@ -446,7 +446,7 @@ const AttendanceReportsTab = ({ actionsTarget }) => {
       const attendRes = await axios.get(`${ATT_API}/staff/reports/duty-attendance`, authHeaders());
       setRecords(attendRes.data.map(record => ({
         ...record,
-        status: record.status === 'excused' ? 'absent' : record.status,
+        status: String(record.status || '').trim().toLowerCase() === 'excused' ? 'absent' : record.status,
       })));
     } catch (err) {
       console.error(err);

@@ -954,7 +954,8 @@ exports.getScholarAttendance = (req, res) => {
         if (!scholarId) return res.json([]);
 
         const sql = `
-            SELECT da.id, da.status, da.method, da.marked_at, da.check_out_at, da.is_makeup,
+            SELECT da.id,                         CASE WHEN LOWER(TRIM(da.status)) = 'excused' THEN 'absent' ELSE da.status END AS status,
+            da.method, da.marked_at, da.check_out_at, da.is_makeup,
                 d.id as duty_id, d.title, d.location, d.duty_date, d.time_start, d.time_end,
                 COALESCE((
                     SELECT GROUP_CONCAT(DISTINCT g.group_name ORDER BY g.group_name SEPARATOR ', ')
@@ -1374,9 +1375,8 @@ exports.getScholarComplianceSummary = (req, res) => {
                                 if (attErr) return res.status(500).json({ error: 'Error fetching attendance' });
 
                                 const present = attData.filter(a => a.status === 'present').length;
-                                const absent  = attData.filter(a => a.status === 'absent').length;
+                                const absent  = attData.filter(a => ['absent', 'excused'].includes(String(a.status || '').trim().toLowerCase())).length;
                                 const late    = attData.filter(a => a.status === 'late').length;
-                                const excused = attData.filter(a => a.status === 'excused').length;
                                 const total   = attData.length;
                                 const attRate = total > 0 ? Math.round((present / total) * 100) : null;
 
@@ -1447,7 +1447,7 @@ exports.getScholarComplianceSummary = (req, res) => {
                                                 community_service: {
                                                     total_hours: officialServiceHours, items: svcData,
                                                 },
-                                                attendance: { present, absent, late, excused, total, rate: attRate },
+                                                attendance: { present, absent, late, total, rate: attRate },
                                                 academic: { passed_sems: passedSems, total_sems: totalSems },
                                             });
                                         });
@@ -1680,6 +1680,25 @@ exports.getComplianceSummary = (req, res) => {
             });
         });
     });
+};
+
+exports.getAnalyticsGradeSubmissions = (req, res) => {
+    db.query(
+        `SELECT scholar_id, created_at AS submitted_at
+         FROM grades
+         WHERE scholar_id IS NOT NULL AND created_at IS NOT NULL`,
+        (err, rows) => {
+            if (err) {
+                console.error('Failed to load grade submissions for analytics:', err);
+                return res.status(500).json({ error: 'Failed to load grade submissions for analytics.' });
+            }
+            res.json(rows.map(row => ({
+                scholar_id: row.scholar_id,
+                submission_type: 'grades',
+                submitted_at: row.submitted_at,
+            })));
+        }
+    );
 };
 
 // ─── ADMIN REPORTS: MONTHLY SUBMISSIONS ────────────────────

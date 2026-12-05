@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const Module = require('node:module');
 const { test } = require('node:test');
 
+process.env.JWT_SECRET = 'test-secret-not-for-production';
 const routePath = require.resolve('../routes/authRoutes');
 let queryResult = [];
 let capturedQuery;
@@ -34,13 +35,20 @@ Module._load = function (request, parent, isMain) {
     return { compare: async (plain, hash) => plain === hash };
   }
   if (parent?.filename === routePath && request === 'jsonwebtoken') {
-    return { sign: () => 'test-token' };
+    return { sign: () => 'test-token', decode: () => ({ exp: 2_000_000_000 }) };
   }
   if (parent?.filename === routePath && request === '../utils/auditLogger') {
     return { logAuditEvent: async () => {} };
   }
   if (parent?.filename === routePath && request === '../middleware/authMiddleware') {
-    return { verifyToken: () => {} };
+    return {
+      verifyToken: () => {},
+      revokeToken: async () => {},
+      normalizeRole: (role) => {
+        const normalized = typeof role === 'string' ? role.toLowerCase().trim() : role;
+        return normalized === 'staff' ? 'officer' : normalized;
+      },
+    };
   }
   if (parent?.filename === routePath && request === '../middleware/failedLoginLimit') {
     return originalLoad.call(this, request, parent, isMain);
@@ -76,10 +84,10 @@ const invokeLogin = (body) => new Promise((resolve) => {
 
 test('all user roles sign in with their generated ID, matching email, and password', async () => {
   const users = [
-    { scholar_id: 'SCH-2026-0162', role: 'scholar' },
-    { scholar_id: 'OFF-2026-0001', role: 'officer' },
-    { scholar_id: 'STF-2026-0001', role: 'staff' },
-    { scholar_id: 'ADM-2026-0001', role: 'admin' },
+    { scholar_id: 'SCH-2026-0162', role: 'scholar', expectedRole: 'scholar' },
+    { scholar_id: 'OFF-2026-0001', role: 'officer', expectedRole: 'officer' },
+    { scholar_id: 'STF-2026-0001', role: 'staff', expectedRole: 'officer' },
+    { scholar_id: 'ADM-2026-0001', role: 'admin', expectedRole: 'admin' },
   ];
 
   for (const user of users) {
@@ -99,7 +107,8 @@ test('all user roles sign in with their generated ID, matching email, and passwo
 
     assert.equal(response.statusCode, 200);
     assert.equal(response.payload.status, 'Success');
-    assert.equal(response.payload.role, user.role);
+    assert.equal(response.payload.role, user.expectedRole);
+    assert.equal(response.payload.expires_at, 2_000_000_000);
     assert.match(capturedQuery.sql, /UPPER\(scholar_id\) = UPPER\(\?\) AND LOWER\(email\) = LOWER\(\?\)/);
     assert.deepEqual(capturedQuery.values, [user.scholar_id.toLowerCase(), 'USER@example.com']);
   }

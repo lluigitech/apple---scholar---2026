@@ -52,7 +52,7 @@ const invokeLeaderboard = async ({
 };
 
 test('one finalized score is ranked first and returned only as public ranking fields', async () => {
-    const { statusCode, body } = await invokeLeaderboard({
+    const { statusCode, body, queries } = await invokeLeaderboard({
         fixtures: [{ scholar_id: 'S-1', full_name: 'Scholar One', year_level: 'grade_7', score: '100.00' }],
     });
 
@@ -70,6 +70,11 @@ test('one finalized score is ranked first and returned only as public ranking fi
     });
     assert.equal(Object.hasOwn(body.leaderboards.overall[0], 'score'), false);
     assert.equal(body.canViewScores, false);
+    const rankingQuery = queries.find(query => query.sql.includes('MAX(s.quality_score)'));
+    assert.match(rankingQuery.sql, /s\.submission_type = 'letter'/);
+    assert.match(rankingQuery.sql, /s\.status = 'approved'/);
+    assert.match(rankingQuery.sql, /s\.finalized_at IS NOT NULL/);
+    assert.match(rankingQuery.sql, /s\.quality_score BETWEEN 0 AND 100/);
 });
 
 test('all fifteen top ties are shown and the next score receives competition rank sixteen', async () => {

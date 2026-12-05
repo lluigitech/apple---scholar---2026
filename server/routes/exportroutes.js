@@ -4,6 +4,12 @@ const exportController = require('../controllers/exportcontroller');
 const { verifyToken, requireRole } = require('../middleware/authMiddleware'); // ✅ fixed path
 
 const allowReportExport = [verifyToken, requireRole(['admin'], { action: 'DOWNLOAD_REPORT', resourceType: 'scholar_report' })];
+const allowDonorReportView = [verifyToken, requireRole(['admin'], { action: 'VIEW_REPORT', resourceType: 'donor_report' })];
+const reportPreviewAccess = (req, res, next) => {
+  const reportType = String(req.query?.type || '').toLowerCase();
+  const resourceType = reportType === 'audit' ? 'audit_log' : reportType === 'donor' ? 'donor_report' : 'scholar_report';
+  return requireRole(['admin'], { action: 'VIEW_REPORT', resourceType })(req, res, next);
+};
 
 // ─── Excel ────────────────────────────────────────────────────────────────────
 // GET /api/export/excel?type=compliance|donor|audit&scholar_id=&date_from=&date_to=
@@ -24,10 +30,10 @@ router.post('/google-sheets', verifyToken, (req, res, next) => {
 
 // Individual donor report (used by the donor detailed modal)
 // GET /api/export/donor-report/:scholarId?month=YYYY-MM
-router.get('/donor-report/:scholarId', allowReportExport, exportController.getDonorScholarReport);
+router.get('/donor-report/:scholarId', allowDonorReportView, exportController.getDonorScholarReport);
 
 // ─── Preview (JSON — used by frontend table) ──────────────────────────────────
 // GET /api/export/preview?type=compliance|donor|audit&scholar_id=&date_from=&date_to=
-router.get('/preview', allowReportExport, exportController.previewReport);
+router.get('/preview', verifyToken, reportPreviewAccess, exportController.previewReport);
 
 module.exports = router;

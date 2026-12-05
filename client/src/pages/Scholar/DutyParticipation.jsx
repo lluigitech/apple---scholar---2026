@@ -507,7 +507,7 @@ const DutyParticipation = () => {
                     <div className="space-y-3">
                         {filteredDuties.map((duty) => {
                             const status = duty.computed_status; // 'pending' | 'completed' | 'missed'
-                            const attendanceStatus = String(duty.attendance_status || '').toLowerCase() === 'excused'
+                            const attendanceStatus = String(duty.attendance_status || '').trim().toLowerCase() === 'excused'
                                 ? 'absent'
                                 : duty.attendance_status;
                             const dutyDate = new Date(duty.duty_date);

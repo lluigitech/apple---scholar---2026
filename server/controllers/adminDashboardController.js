@@ -120,12 +120,18 @@ exports.getSummary = async (req, res) => {
       COALESCE(SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END), 0) AS approved,
       COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) AS pending,
       COALESCE(SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END), 0) AS rejected,
-      COUNT(quality_score) AS scored_records,
-      COALESCE(SUM(CASE WHEN quality_score >= 90 THEN 1 ELSE 0 END), 0) AS excellent_scores,
-      COALESCE(SUM(CASE WHEN quality_score >= 75 AND quality_score < 90 THEN 1 ELSE 0 END), 0) AS good_scores,
-      COALESCE(SUM(CASE WHEN quality_score >= 50 AND quality_score < 75 THEN 1 ELSE 0 END), 0) AS needs_improvement_scores,
-      COALESCE(SUM(CASE WHEN quality_score < 50 THEN 1 ELSE 0 END), 0) AS non_compliant_scores,
-      AVG(quality_score) AS average_quality_score,
+      COUNT(CASE WHEN submission_type = 'letter' AND LOWER(status) = 'approved'
+        AND finalized_at IS NOT NULL AND quality_score BETWEEN 0 AND 100 THEN quality_score END) AS scored_records,
+      COALESCE(SUM(CASE WHEN submission_type = 'letter' AND LOWER(status) = 'approved'
+        AND finalized_at IS NOT NULL AND quality_score BETWEEN 90 AND 100 THEN 1 ELSE 0 END), 0) AS excellent_scores,
+      COALESCE(SUM(CASE WHEN submission_type = 'letter' AND LOWER(status) = 'approved'
+        AND finalized_at IS NOT NULL AND quality_score >= 75 AND quality_score < 90 THEN 1 ELSE 0 END), 0) AS good_scores,
+      COALESCE(SUM(CASE WHEN submission_type = 'letter' AND LOWER(status) = 'approved'
+        AND finalized_at IS NOT NULL AND quality_score >= 50 AND quality_score < 75 THEN 1 ELSE 0 END), 0) AS needs_improvement_scores,
+      COALESCE(SUM(CASE WHEN submission_type = 'letter' AND LOWER(status) = 'approved'
+        AND finalized_at IS NOT NULL AND quality_score >= 0 AND quality_score < 50 THEN 1 ELSE 0 END), 0) AS non_compliant_scores,
+      AVG(CASE WHEN submission_type = 'letter' AND LOWER(status) = 'approved'
+        AND finalized_at IS NOT NULL AND quality_score BETWEEN 0 AND 100 THEN quality_score END) AS average_quality_score,
       COALESCE(SUM(CASE WHEN submission_type = 'letter' AND sentiment_score > 0 THEN 1 ELSE 0 END), 0) AS positive_sentiment,
       COALESCE(SUM(CASE WHEN submission_type = 'letter' AND sentiment_score = 0 THEN 1 ELSE 0 END), 0) AS neutral_sentiment,
       COALESCE(SUM(CASE WHEN submission_type = 'letter' AND sentiment_score < 0 THEN 1 ELSE 0 END), 0) AS negative_sentiment,
@@ -149,7 +155,7 @@ exports.getSummary = async (req, res) => {
     SELECT DATE_FORMAT(COALESCE(d.duty_date, attendance.marked_at), '%Y-%m') AS month,
       COALESCE(SUM(CASE WHEN LOWER(attendance.status) = 'present' THEN 1 ELSE 0 END), 0) AS present,
       COALESCE(SUM(CASE WHEN LOWER(attendance.status) = 'late' THEN 1 ELSE 0 END), 0) AS late,
-      COALESCE(SUM(CASE WHEN LOWER(attendance.status) IN ('absent', 'excused') THEN 1 ELSE 0 END), 0) AS absent,
+      COALESCE(SUM(CASE WHEN LOWER(TRIM(attendance.status)) IN ('absent', 'excused') THEN 1 ELSE 0 END), 0) AS absent,
       COALESCE(SUM(CASE WHEN COALESCE(attendance.is_makeup, 0) = 1 THEN 1 ELSE 0 END), 0) AS makeup
     FROM duty_attendance AS attendance
     LEFT JOIN duties d ON d.id = attendance.duty_id
@@ -173,7 +179,9 @@ exports.getSummary = async (req, res) => {
     FROM submissions s
     LEFT JOIN users u ON u.scholar_id = s.scholar_id AND u.role = 'scholar'
     WHERE s.submission_type = 'letter'
-      AND s.quality_score IS NOT NULL
+      AND LOWER(s.status) = 'approved'
+      AND s.finalized_at IS NOT NULL
+      AND s.quality_score BETWEEN 0 AND 100
       AND s.submitted_at IS NOT NULL
     GROUP BY DATE_FORMAT(s.submitted_at, '%Y-%m'), COALESCE(NULLIF(TRIM(u.year_level), ''), 'Unspecified')
     ORDER BY month ASC, year_level ASC

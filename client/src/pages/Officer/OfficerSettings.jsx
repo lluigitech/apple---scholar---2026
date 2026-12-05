@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/auth';
 import {
   User, Mail, IdCard, ShieldCheck, Users, Lock, KeyRound, Bell,
   SlidersHorizontal, ListFilter, Rows3, Eye, EyeOff, CheckCircle2, AlertTriangle, Save, X,
@@ -153,10 +154,11 @@ const skeletons = (n, h) => <div className="space-y-3">{Array.from({ length: n }
 // ─────────────────────────────────────────────────────────────
 const OfficerSettings = () => {
   const navigate = useNavigate();
+  const { logout } = useAuth();
 
   const [authExpired, setAuthExpired] = useState(false);
-  const signInAgain = () => {
-    ['token', 'role', 'name', 'email', 'id', 'scholar_id', 'must_change_password'].forEach(k => localStorage.removeItem(k));
+  const signInAgain = async () => {
+    await logout();
     navigate('/login', { replace: true });
   };
 

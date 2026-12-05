@@ -944,11 +944,11 @@ exports.getMakeupOptions = (req, res) => {
     const scholarId = req.user.scholar_id;
     const sourceDutyId = req.params.source_duty_id;
     db.query(`
-        SELECT CASE WHEN da.status = 'excused' THEN 'absent' ELSE COALESCE(da.status, 'absent') END AS source_status,
+        SELECT CASE WHEN LOWER(TRIM(da.status)) = 'excused' THEN 'absent' ELSE COALESCE(da.status, 'absent') END AS source_status,
                d.duty_date AS source_duty_date
         FROM duties d
         LEFT JOIN duty_attendance da ON da.duty_id = d.id AND da.scholar_id = ?
-        WHERE d.id = ? AND da.status IN ('absent', 'excused')
+        WHERE d.id = ? AND LOWER(TRIM(da.status)) IN ('absent', 'excused')
         LIMIT 1
     `, [scholarId, sourceDutyId], (sourceErr, sourceRows) => {
         if (sourceErr) return res.status(500).json({ error: 'Error checking duty attendance' });
@@ -995,7 +995,7 @@ exports.requestMakeup = (req, res) => {
         SELECT d.duty_date AS source_duty_date
         FROM duties d
         LEFT JOIN duty_attendance da ON da.duty_id = d.id AND da.scholar_id = ?
-        WHERE d.id = ? AND da.status IN ('absent', 'excused')
+        WHERE d.id = ? AND LOWER(TRIM(da.status)) IN ('absent', 'excused')
         LIMIT 1
     `, [scholarId, source_duty_id], (sourceErr, sourceRows) => {
         if (sourceErr) return res.status(500).json({ error: 'Error checking source duty' });

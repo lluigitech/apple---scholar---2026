@@ -779,7 +779,7 @@ const UserManagement = () => {
                     {/* Role filters */}
                     <div style={{ ...cardStyle, padding: 14, marginBottom: 14 }}>
                         <p style={{ ...sans, fontSize: '0.66rem', fontWeight: 700, color: BRONZE, textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 10 }}>Filter by role</p>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
                             {roleFilterCards.map(card => (
                                 <RoleFilterCard key={card.id}
                                     label={card.label} count={card.count} accent={card.accent}

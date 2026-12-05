@@ -16,7 +16,7 @@ exports.getMakeupRequestData = async (req, res) => {
     db.query(`
         SELECT DISTINCT u.scholar_id, u.full_name AS scholar_name,
                d.id AS source_duty_id, d.title AS source_duty_title, d.duty_date AS source_duty_date,
-               CASE WHEN da.status = 'excused' THEN 'absent' ELSE da.status END AS source_status
+               CASE WHEN LOWER(TRIM(da.status)) = 'excused' THEN 'absent' ELSE da.status END AS source_status
         FROM duties d
         JOIN duty_group_assignments dga ON dga.duty_id = d.id
         JOIN scholar_groups g ON g.id = dga.group_id AND g.assigned_staff_id = ?
@@ -26,7 +26,7 @@ exports.getMakeupRequestData = async (req, res) => {
         LEFT JOIN duty_makeup_permissions p
             ON p.source_duty_id = d.id AND p.scholar_id = u.scholar_id
             AND p.status IN ('pending', 'approved', 'used')
-        WHERE da.status IN ('absent', 'excused')
+        WHERE LOWER(TRIM(da.status)) IN ('absent', 'excused')
           AND d.duty_date >= DATE_SUB(CURDATE(), INTERVAL 14 DAY)
           AND p.id IS NULL
         ORDER BY d.duty_date DESC, u.full_name ASC
@@ -250,7 +250,7 @@ exports.getAttendanceSummary = (req, res) => {
 
 // ─── REPORTS ──────────────────────────────────────────────────
 exports.reportDutyAttendance = (req, res) => {
-    const { scholar_id, date_from, date_to, month, status } = req.query;
+    const { scholar_id, date_from, date_to, month, status, exclude_cancelled } = req.query;
     const conditions = [];
     const values     = [];
 
@@ -259,6 +259,9 @@ exports.reportDutyAttendance = (req, res) => {
     if (date_to)    { conditions.push('DATE(COALESCE(d.duty_date, da.marked_at)) <= ?');    values.push(date_to); }
     if (month)      { conditions.push("DATE_FORMAT(COALESCE(d.duty_date, da.marked_at), '%Y-%m') = ?"); values.push(month); }
     if (status)     { conditions.push('da.status = ?');               values.push(status); }
+    if (['true', '1'].includes(String(exclude_cancelled || '').toLowerCase())) {
+        conditions.push("COALESCE(LOWER(d.status), 'upcoming') <> 'cancelled'");
+    }
     applyOfficerYearLevelFilter(req, conditions, values).then(() => {
     const sql = `
         SELECT u.full_name AS scholar, u.scholar_id, u.year_level,

@@ -1,10 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
-import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, AreaChart, Area, LabelList } from "recharts";
-import { Download, Users, AlertTriangle, MessageSquareText, ShieldCheck, CalendarCheck } from "lucide-react";
+import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LabelList } from "recharts";
+import { Download, Users, AlertTriangle, MessageSquareText, ShieldCheck, CalendarCheck, Trophy } from "lucide-react";
 import { formatAdminMonth } from '../../utils/adminPreferences';
 import AdminPageHeader from '../../components/Admin/AdminPageHeader';
+import {
+  buildSubmissionComplianceTrend,
+  getAttendanceRate,
+  getAttendanceStatusBucket,
+  getPercentagePointChange,
+  getPercentageShare,
+  getReviewOutcome,
+  isPendingLetterReview,
+  PENDING_REVIEW_STATUSES,
+  serializeCsvRows,
+} from '../../utils/adminAnalyticsMetrics';
 
 const API_BASE = (import.meta.env?.VITE_API_URL || "http://localhost:5000").replace(/\/+$/, "");
 const API = API_BASE.endsWith("/api") ? API_BASE : `${API_BASE}/api`;
@@ -40,7 +51,12 @@ const QUALITY_SCORE_BANDS = [
   { key: 'needsImprovement', name: 'Needs Improvement (50–74)', color: WARNING },
   { key: 'nonCompliant', name: 'Non-Compliant (0–49)', color: DANGER },
 ];
-const PENDING_REVIEW_STATUSES = new Set(["pending", "under_review"]);
+const LETTERBOARD_OPTIONS = {
+  overall: { title: 'Overall', short: 'Overall' },
+  juniorHigh: { title: 'Junior High · Grades 7–10', short: 'Junior High' },
+  seniorHigh: { title: 'Senior High · Grades 11–12', short: 'Senior High' },
+  college: { title: 'College · Years 1–5', short: 'College' },
+};
 const COMPLETED_REVIEW_STATUSES = new Set([
   "approved",
   "returned",
@@ -131,16 +147,22 @@ const getMonthKey = (value) => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 };
 
-const getLastSixMonthsDateRange = () => {
-  const today = new Date();
-  const start = new Date(today.getFullYear(), today.getMonth() - 5, 1);
-  const toDateString = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-  return { date_from: toDateString(start), date_to: toDateString(today) };
+const getPreviousMonthKey = (monthKey) => {
+  const [year, month] = monthKey.split("-").map(Number);
+  const date = new Date(year, month - 2, 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 };
 
-const getAttendanceStatusBucket = (status) => {
-  const normalized = String(status || "absent").toLowerCase();
-  return normalized === "present" || normalized === "late" ? normalized : "absent";
+const getRequirementSummary = (item) => {
+  const submitted = item?.submitted || 0;
+  const notSubmitted = item?.notSubmitted || 0;
+  const assigned = submitted + notSubmitted;
+  return {
+    assigned,
+    submitted,
+    notSubmitted,
+    submissionRate: assigned ? Math.round((submitted / assigned) * 100) : null,
+  };
 };
 
 const formatDurationHours = (hours) => {
@@ -163,9 +185,10 @@ const initialAnalytics = {
   summary: [],
   users: [],
   archivedScholars: [],
-  attendance: [],
   officerAssignments: [],
   qualityScoreByMonthLevel: [],
+  tasks: [],
+  gradeSubmissions: [],
 };
 
 const useIsNarrow = (max = 640) => {
@@ -199,7 +222,7 @@ const KpiCard = ({ icon: Icon, label, value, hint, color, onClick }) => {
       </div>
       <div>
         <p style={{ ...serif, fontSize: 'clamp(1.7rem, 4vw, 2.2rem)', fontWeight: 600, color: INK, lineHeight: 1.05 }}>{value}</p>
-        {hint && <p className="truncate" style={{ ...small, marginTop: 6 }}>{hint}</p>}
+        {hint && <p className="break-words" style={{ ...small, marginTop: 6, lineHeight: 1.4 }}>{hint}</p>}
       </div>
     </Tag>
   );
@@ -279,10 +302,16 @@ const AdminAnalytics = () => {
   const levelAxisWidth = isNarrow ? 72 : 118;
   const levelYTick = isNarrow ? <LevelYTick /> : axisStyle;
   const monthTickFormatter = isNarrow ? shortMonth : undefined;
+  const [selectedMonth, setSelectedMonth] = useState(() => getMonthKey(new Date()) || "");
   const [selectedYearLevel, setSelectedYearLevel] = useState("all");
   const [selectedAttendanceGroup, setSelectedAttendanceGroup] = useState("all");
-  const [selectedScoringMonth, setSelectedScoringMonth] = useState("");
-  const [selectedSentimentMonth, setSelectedSentimentMonth] = useState("");
+  const [selectedLetterboardBoard, setSelectedLetterboardBoard] = useState("overall");
+  const [letterboardData, setLetterboardData] = useState(null);
+  const [letterboardLoading, setLetterboardLoading] = useState(true);
+  const [letterboardError, setLetterboardError] = useState("");
+  const [letterboardRetry, setLetterboardRetry] = useState(0);
+  const [attendanceResult, setAttendanceResult] = useState({ month: "", rows: [], error: "" });
+  const [attendanceRetry, setAttendanceRetry] = useState(0);
   const [analytics, setAnalytics] = useState(initialAnalytics);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -292,20 +321,51 @@ const AdminAnalytics = () => {
   const [narrativeRetry, setNarrativeRetry] = useState(0);
   const [narrativeCache, setNarrativeCache] = useState(() => new Map());
   const narrativeRequestId = useRef(0);
-  const currentMonthKey = getMonthKey(new Date()) || "";
+  const analyticsMonthOptions = useMemo(() => {
+    const months = new Set([getMonthKey(new Date())].filter(Boolean));
+    const addMonth = (value) => {
+      const month = getMonthKey(value);
+      if (month) months.add(month);
+    };
+    analytics.users.forEach((user) => addMonth(user.created_at));
+    analytics.submissions.forEach((submission) => {
+      addMonth(submission.submitted_at || submission.created_at || submission.date);
+      addMonth(submission.reviewed_at || submission.approved_at || submission.returned_at);
+    });
+    analytics.gradeSubmissions.forEach((submission) => addMonth(submission.submitted_at || submission.created_at));
+    analytics.tasks.forEach((task) => addMonth(task.due_date));
+    analytics.qualityScoreByMonthLevel.forEach((score) => addMonth(score.month));
+    (letterboardData?.availablePeriods || []).forEach(addMonth);
+    return [...months].sort().reverse();
+  }, [analytics.gradeSubmissions, analytics.qualityScoreByMonthLevel, analytics.submissions, analytics.tasks, analytics.users, letterboardData]);
+  const previousMonthKey = getPreviousMonthKey(selectedMonth);
+  const selectedMonthPeriodStatus = selectedMonth < getMonthKey(new Date())
+    ? "completed"
+    : selectedMonth === getMonthKey(new Date())
+      ? "in_progress"
+      : "upcoming";
+  const selectedMonthLabel = formatAdminMonth(new Date(`${selectedMonth}-01T12:00:00`), {
+    month: "long",
+    year: "numeric",
+  });
+  const previousMonthLabel = formatAdminMonth(new Date(`${previousMonthKey}-01T12:00:00`), {
+    month: "long",
+    year: "numeric",
+  });
 
   const fetchAnalytics = useCallback(async () => {
     try {
-      const [summaryRes, submissionsRes, usersRes, archiveRes, officerAssignmentsRes, dashboardSummaryRes, attendanceRes] = await Promise.all([
+      const [summaryRes, submissionsRes, gradeSubmissionsRes, usersRes, archiveRes, officerAssignmentsRes, dashboardSummaryRes, tasksRes] = await Promise.all([
         axios.get(`${API}/admin/reports/compliance-summary`, getAuthHeaders()),
         axios.get(`${API}/submission/all`, getAuthHeaders()),
+        axios.get(`${API}/admin/analytics/grade-submissions`, getAuthHeaders()),
         axios.get(`${API}/admin/users`, getAuthHeaders()),
         axios.get(`${API}/admin/archive/scholars`, getAuthHeaders()),
         axios.get(`${API}/admin/officer-assignments`, getAuthHeaders()),
         axios.get(`${API}/admin/dashboard-summary`, getAuthHeaders()),
-        axios.get(`${API}/staff/reports/duty-attendance`, {
+        axios.get(`${API}/tasks`, {
           ...getAuthHeaders(),
-          params: getLastSixMonthsDateRange(),
+          params: { include_inactive: '1' },
         }),
       ]);
 
@@ -317,10 +377,11 @@ const AdminAnalytics = () => {
       };
       const summary = requireRows(summaryRes, 'scholar compliance');
       const submissions = requireRows(submissionsRes, 'submissions');
+      const gradeSubmissions = requireRows(gradeSubmissionsRes, 'grade submissions');
       const users = requireRows(usersRes, 'users');
       const archivedScholars = requireRows(archiveRes, 'archived scholars');
       const officerAssignments = requireRows(officerAssignmentsRes, 'officer assignments');
-      const attendanceRows = requireRows(attendanceRes, 'duty attendance');
+      const tasks = requireRows(tasksRes, 'assigned tasks');
       const qualityScoreByMonthLevel = dashboardSummaryRes?.data?.submissions?.qualityScoreByMonthLevel;
       if (!Array.isArray(qualityScoreByMonthLevel)) {
         throw new Error("The dashboard API did not return monthly scoring data.");
@@ -341,37 +402,17 @@ const AdminAnalytics = () => {
             || a.level.localeCompare(b.level, undefined, { numeric: true });
         });
 
-      const attendanceByYearMonth = new Map();
-      attendanceRows.forEach((record) => {
-        const month = getMonthKey(record.date || record.duty_date || record.marked_at);
-        if (!month) return;
-        const yearLevel = normalizeYearLevel(record.year_level || "Unknown");
-        const groupName = String(record.group_name || "Unassigned").trim() || "Unassigned";
-        const key = JSON.stringify([yearLevel, groupName, month]);
-        const counts = attendanceByYearMonth.get(key) || {
-          yearLevel,
-          groupName,
-          month,
-          present: 0,
-          late: 0,
-          absent: 0,
-        };
-        counts[getAttendanceStatusBucket(record.status)] += 1;
-        attendanceByYearMonth.set(key, counts);
-      });
-
       setAnalytics({
         yearLevelData,
         submissions,
         summary,
         users,
         archivedScholars,
-        attendance: [...attendanceByYearMonth.values()],
         officerAssignments,
         qualityScoreByMonthLevel,
+        tasks,
+        gradeSubmissions,
       });
-      const scoringMonths = [...new Set(qualityScoreByMonthLevel.map((item) => item.month))].sort().reverse();
-      setSelectedScoringMonth((current) => scoringMonths.includes(current) ? current : scoringMonths[0] || "");
     } catch (err) {
       console.error("Error loading analytics", err);
       setError(err.response?.data?.message || err.response?.data?.error || err.message || "Unable to load analytics data.");
@@ -385,6 +426,97 @@ const AdminAnalytics = () => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchAnalytics();
   }, [fetchAnalytics]);
+
+  useEffect(() => {
+    let active = true;
+    const [year, month] = selectedMonth.split("-").map(Number);
+    const lastDay = new Date(year, month, 0).getDate();
+    const dateTo = `${selectedMonth}-${String(lastDay).padStart(2, "0")}`;
+    const dateFrom = `${previousMonthKey}-01`;
+    const previousMonths = new Set([previousMonthKey, selectedMonth]);
+    axios.get(`${API}/staff/reports/duty-attendance`, {
+      ...getAuthHeaders(),
+      params: {
+        date_from: dateFrom,
+        date_to: dateTo,
+        exclude_cancelled: true,
+      },
+    }).then((response) => {
+      if (!Array.isArray(response?.data)) {
+        throw new Error("Unexpected response while loading duty attendance.");
+      }
+      const attendanceByYearMonth = new Map();
+      response.data.forEach((record) => {
+        const dutyDate = record.date || record.duty_date;
+        const monthKey = dutyDate
+          ? String(dutyDate).slice(0, 7)
+          : getMonthKey(record.marked_at);
+        if (!previousMonths.has(monthKey)) return;
+        const yearLevel = normalizeYearLevel(record.year_level || "Unknown");
+        const groupName = String(record.group_name || "Unassigned").trim() || "Unassigned";
+        const key = JSON.stringify([yearLevel, groupName, monthKey]);
+        const counts = attendanceByYearMonth.get(key) || {
+          yearLevel,
+          groupName,
+          month: monthKey,
+          present: 0,
+          late: 0,
+          absent: 0,
+        };
+        const status = getAttendanceStatusBucket(record.status);
+        if (status !== "other") counts[status] += 1;
+        attendanceByYearMonth.set(key, counts);
+      });
+      if (active) {
+        setAttendanceResult({ month: selectedMonth, rows: [...attendanceByYearMonth.values()], error: "" });
+      }
+    }).catch((requestError) => {
+      if (!active) return;
+      console.error("Error loading monthly duty attendance", requestError);
+      setAttendanceResult({
+        month: selectedMonth,
+        rows: [],
+        error: requestError.response?.data?.message
+          || requestError.response?.data?.error
+          || requestError.message
+          || "Unable to load duty attendance for this month.",
+      });
+    });
+    return () => { active = false; };
+  }, [attendanceRetry, previousMonthKey, selectedMonth]);
+
+  useEffect(() => {
+    let active = true;
+    axios.get(`${API}/scholar/monthly-letter-leaderboard`, {
+      ...getAuthHeaders(),
+      params: { period: selectedMonth },
+    }).then((response) => {
+      const payload = response?.data;
+      const hasAdminBoards = payload?.canViewScores === true
+        && payload?.period === selectedMonth
+        && Array.isArray(payload?.availablePeriods)
+        && Object.keys(LETTERBOARD_OPTIONS).every((key) => Array.isArray(payload?.leaderboards?.[key]));
+      if (!hasAdminBoards) {
+        throw new Error("The Letterboard response is incomplete. Update the backend and try again.");
+      }
+      if (active) {
+        setLetterboardData(payload);
+        setLetterboardError("");
+      }
+    }).catch((requestError) => {
+      if (!active) return;
+      console.error("Error loading Letterboard analytics", requestError);
+      setLetterboardData(null);
+      setLetterboardError(
+        requestError.response?.data?.error
+        || requestError.message
+        || "Unable to load the Letterboard."
+      );
+    }).finally(() => {
+      if (active) setLetterboardLoading(false);
+    });
+    return () => { active = false; };
+  }, [letterboardRetry, selectedMonth]);
 
   const filteredSummary = useMemo(() => {
     if (selectedYearLevel === "all") return analytics.summary;
@@ -411,12 +543,17 @@ const AdminAnalytics = () => {
       normalizeYearLevel(scholarLevelById.get(sub.scholar_id) || sub.year_level || "Unknown") === selectedYearLevel);
   }, [analytics.submissions, scholarLevelById, selectedYearLevel]);
 
+  const selectedMonthSubmissions = useMemo(() => filteredSubmissions.filter((submission) => (
+    getMonthKey(submission.submitted_at || submission.created_at || submission.date) === selectedMonth
+  )), [filteredSubmissions, selectedMonth]);
+
   const filteredSentimentSubmissions = useMemo(() => filteredSubmissions.filter((sub) => (
     String(sub.submission_type || "").toLowerCase() === "letter"
+    && getMonthKey(sub.submitted_at || sub.created_at || sub.date) === selectedMonth
     && getSentimentBucket(sub.sentiment_label) !== null
-  )), [filteredSubmissions]);
+  )), [filteredSubmissions, selectedMonth]);
 
-  // Sentiment: last 6 months with data, as % share per month (follows the year-level filter)
+  // Sentiment percentages are calculated only from analyzed letters submitted in the selected month.
   const sentimentTrend = useMemo(() => {
     const byMonth = {};
     filteredSentimentSubmissions.forEach((sub) => {
@@ -425,33 +562,24 @@ const AdminAnalytics = () => {
       if (!byMonth[key]) byMonth[key] = { month: key, positive: 0, neutral: 0, negative: 0 };
       byMonth[key][getSentimentBucket(sub.sentiment_label)] += 1;
     });
-    return Object.values(byMonth)
-      .sort((a, b) => a.month.localeCompare(b.month))
-      .slice(-6)
-      .map((item) => {
-        const [year, month] = item.month.split("-");
-        const total = item.positive + item.neutral + item.negative;
-        return {
-          monthKey: item.month,
-          month: formatAdminMonth(new Date(`${year}-${month}-01`), { month: 'short' }),
-          positive: Math.round((item.positive / total) * 100),
-          neutral: Math.round((item.neutral / total) * 100),
-          negative: Math.round((item.negative / total) * 100),
-          positiveCount: item.positive,
-          neutralCount: item.neutral,
-          negativeCount: item.negative,
-        };
-      });
-  }, [filteredSentimentSubmissions]);
+    const item = byMonth[selectedMonth];
+    if (!item) return [];
+    const total = item.positive + item.neutral + item.negative;
+    return [{
+      monthKey: selectedMonth,
+      month: formatAdminMonth(new Date(`${selectedMonth}-01T12:00:00`), { month: 'short', year: 'numeric' }),
+      positive: Math.round((item.positive / total) * 100),
+      neutral: Math.round((item.neutral / total) * 100),
+      negative: Math.round((item.negative / total) * 100),
+      positiveCount: item.positive,
+      neutralCount: item.neutral,
+      negativeCount: item.negative,
+    }];
+  }, [filteredSentimentSubmissions, selectedMonth]);
 
-  const activeSentimentMonth = sentimentTrend.some((item) => item.monthKey === selectedSentimentMonth)
-    ? selectedSentimentMonth
-    : sentimentTrend[sentimentTrend.length - 1]?.monthKey || "";
   const sentimentByYearLevel = useMemo(() => {
     const buckets = {};
     filteredSentimentSubmissions.forEach((sub) => {
-      const monthKey = getMonthKey(sub.submitted_at || sub.created_at || sub.date);
-      if (!monthKey || monthKey !== activeSentimentMonth) return;
       const level = normalizeYearLevel(scholarLevelById.get(sub.scholar_id) || sub.year_level || "Unknown");
       if (!buckets[level]) buckets[level] = { level, positive: 0, neutral: 0, negative: 0, total: 0 };
       buckets[level][getSentimentBucket(sub.sentiment_label)] += 1;
@@ -471,14 +599,11 @@ const AdminAnalytics = () => {
         neutral: item.total ? Math.round((item.neutral / item.total) * 100) : 0,
         negative: item.total ? Math.round((item.negative / item.total) * 100) : 0,
       }));
-  }, [activeSentimentMonth, filteredSentimentSubmissions, scholarLevelById]);
+  }, [filteredSentimentSubmissions, scholarLevelById]);
 
   const pendingLetterReviews = useMemo(() => (
-    filteredSubmissions.filter((sub) =>
-      String(sub.submission_type || '').toLowerCase() === 'letter'
-      && String(sub.status || '').toLowerCase() === 'pending'
-      && !sub.archived_at && !sub.archive_at).length
-  ), [filteredSubmissions]);
+    selectedMonthSubmissions.filter(isPendingLetterReview).length
+  ), [selectedMonthSubmissions]);
 
   // Only year levels that actually have scholars, in canonical order (unknown labels last).
   const scholarsPerLevelData = useMemo(() => {
@@ -494,35 +619,28 @@ const AdminAnalytics = () => {
 
   const scholarGrowth = useMemo(() => {
     const registrationsByMonth = new Map();
-    const now = new Date();
     analytics.users.forEach((user) => {
       if (user.role !== "scholar") return;
       if (selectedYearLevel !== "all" && normalizeYearLevel(user.year_level || "Unknown") !== selectedYearLevel) return;
       const createdAt = new Date(user.created_at);
       if (Number.isNaN(createdAt.getTime())) return;
       const key = `${createdAt.getFullYear()}-${String(createdAt.getMonth() + 1).padStart(2, "0")}`;
+      if (key !== selectedMonth) return;
       registrationsByMonth.set(key, (registrationsByMonth.get(key) || 0) + 1);
     });
-
-    return Array.from({ length: 6 }, (_, index) => {
-      const monthDate = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
-      const key = `${monthDate.getFullYear()}-${String(monthDate.getMonth() + 1).padStart(2, "0")}`;
-      return {
-        month: formatAdminMonth(monthDate, { month: "short" }),
-        monthKey: key,
-        total: registrationsByMonth.get(key) || 0,
-      };
-    });
-  }, [analytics.users, selectedYearLevel]);
+    const monthDate = new Date(`${selectedMonth}-01T12:00:00`);
+    return [{
+      month: formatAdminMonth(monthDate, { month: "short", year: "numeric" }),
+      monthKey: selectedMonth,
+      total: registrationsByMonth.get(selectedMonth) || 0,
+    }];
+  }, [analytics.users, selectedMonth, selectedYearLevel]);
 
   const submissionOutcomeTrend = useMemo(() => {
     const outcomesByMonth = new Map();
-    const now = new Date();
     analytics.submissions.forEach((submission) => {
       const status = String(submission.status || "").trim().toLowerCase();
-      const outcome = ["approved", "archived"].includes(status)
-        ? "accepted"
-        : status === "rejected" ? "rejected" : null;
+      const outcome = getReviewOutcome(status);
       if (!outcome) return;
 
       const level = normalizeYearLevel(
@@ -533,30 +651,50 @@ const AdminAnalytics = () => {
       const monthKey = getMonthKey(
         submission.reviewed_at || submission.approved_at || submission.returned_at
       );
-      if (!monthKey) return;
-      const counts = outcomesByMonth.get(monthKey) || { accepted: 0, rejected: 0 };
+      if (monthKey !== selectedMonth) return;
+      const counts = outcomesByMonth.get(monthKey) || { approved: 0, rejected: 0 };
       counts[outcome] += 1;
       outcomesByMonth.set(monthKey, counts);
     });
+    const counts = outcomesByMonth.get(selectedMonth) || { approved: 0, rejected: 0 };
+    return [{
+      month: formatAdminMonth(new Date(`${selectedMonth}-01T12:00:00`), { month: "short", year: "numeric" }),
+      monthKey: selectedMonth,
+      approved: counts.approved,
+      rejected: counts.rejected,
+    }];
+  }, [analytics.submissions, scholarLevelById, selectedMonth, selectedYearLevel]);
 
-    return Array.from({ length: 6 }, (_, index) => {
-      const monthDate = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1);
-      const monthKey = `${monthDate.getFullYear()}-${String(monthDate.getMonth() + 1).padStart(2, "0")}`;
-      const counts = outcomesByMonth.get(monthKey) || { accepted: 0, rejected: 0 };
-      return {
-        month: formatAdminMonth(monthDate, { month: "short", year: "numeric" }),
-        monthKey,
-        accepted: counts.accepted,
-        rejected: counts.rejected,
-      };
+  const submissionComplianceComparisonTrend = useMemo(() => {
+    const [year, month] = selectedMonth.split("-").map(Number);
+    const currentMonth = getMonthKey(new Date());
+    const now = selectedMonth >= currentMonth
+      ? new Date()
+      : new Date(year, month, 1);
+    return buildSubmissionComplianceTrend({
+      tasks: analytics.tasks,
+      scholars: analytics.users,
+      submissions: [...analytics.submissions, ...analytics.gradeSubmissions],
+      selectedYearLevel,
+      normalizeYearLevel,
+      now,
+      months: 2,
+      month: selectedMonth,
     });
-  }, [analytics.submissions, scholarLevelById, selectedYearLevel]);
+  }, [analytics.tasks, analytics.users, analytics.submissions, analytics.gradeSubmissions, selectedMonth, selectedYearLevel]);
+  const submissionComplianceTrend = useMemo(() => (
+    submissionComplianceComparisonTrend.filter((item) => item.monthKey === selectedMonth)
+  ), [selectedMonth, submissionComplianceComparisonTrend]);
 
   const yearLevelAttendanceAnalytics = useMemo(() => (
+    attendanceResult.month !== selectedMonth ? [] : (
     selectedYearLevel === "all"
-      ? analytics.attendance
-      : analytics.attendance.filter((item) => item.yearLevel === selectedYearLevel)
-  ), [analytics.attendance, selectedYearLevel]);
+      ? attendanceResult.rows
+      : attendanceResult.rows.filter((item) => item.yearLevel === selectedYearLevel)
+    )
+  ), [attendanceResult, selectedMonth, selectedYearLevel]);
+  const attendanceLoading = attendanceResult.month !== selectedMonth;
+  const attendanceError = attendanceResult.month === selectedMonth ? attendanceResult.error : "";
   const attendanceGroupOptions = useMemo(() => (
     [...new Set(yearLevelAttendanceAnalytics.map((item) => item.groupName))]
       .sort((left, right) => left.localeCompare(right))
@@ -572,26 +710,21 @@ const AdminAnalytics = () => {
   const attendanceTrend = useMemo(() => {
     const countsByMonth = new Map();
     filteredAttendanceAnalytics.forEach((item) => {
+      if (item.month !== selectedMonth) return;
       const counts = countsByMonth.get(item.month) || { present: 0, late: 0, absent: 0 };
       counts.present += item.present;
       counts.late += item.late;
       counts.absent += item.absent;
       countsByMonth.set(item.month, counts);
     });
-
-    const today = new Date();
-    return Array.from({ length: 6 }, (_, index) => {
-      const monthDate = new Date(today.getFullYear(), today.getMonth() - (5 - index), 1);
-      const monthKey = `${monthDate.getFullYear()}-${String(monthDate.getMonth() + 1).padStart(2, "0")}`;
-      const counts = countsByMonth.get(monthKey) || { present: 0, late: 0, absent: 0 };
-      return {
-        monthKey,
-        month: formatAdminMonth(monthDate, { month: "short", year: "numeric" }),
-        ...counts,
-        total: counts.present + counts.late + counts.absent,
-      };
-    });
-  }, [filteredAttendanceAnalytics]);
+    const counts = countsByMonth.get(selectedMonth) || { present: 0, late: 0, absent: 0 };
+    return [{
+      monthKey: selectedMonth,
+      month: formatAdminMonth(new Date(`${selectedMonth}-01T12:00:00`), { month: "short", year: "numeric" }),
+      ...counts,
+      total: counts.present + counts.late + counts.absent,
+    }];
+  }, [filteredAttendanceAnalytics, selectedMonth]);
   const attendanceTotals = attendanceTrend.reduce((totals, item) => ({
     present: totals.present + item.present,
     late: totals.late + item.late,
@@ -601,30 +734,43 @@ const AdminAnalytics = () => {
   const attendanceByGroup = useMemo(() => {
     const groups = new Map();
     filteredAttendanceAnalytics
-      .filter((item) => item.month === currentMonthKey)
+      .filter((item) => item.month === selectedMonth)
       .forEach((item) => {
-        const counts = groups.get(item.groupName) || { groupName: item.groupName, present: 0, late: 0, absent: 0 };
+        const counts = groups.get(item.groupName) || {
+          groupName: item.groupName, present: 0, late: 0, absent: 0,
+        };
         counts.present += item.present;
         counts.late += item.late;
         counts.absent += item.absent;
         groups.set(item.groupName, counts);
       });
     return [...groups.values()]
-      .map((group) => ({ ...group, total: group.present + group.late + group.absent }))
+      .map((group) => ({
+        ...group,
+        total: group.present + group.late + group.absent,
+      }))
       .sort((left, right) => left.groupName.localeCompare(right.groupName));
-  }, [currentMonthKey, filteredAttendanceAnalytics]);
-  const attendanceRate = attendanceTotals.total
-    ? `${Math.round(((attendanceTotals.present + attendanceTotals.late) / attendanceTotals.total) * 100)}%`
-    : "—";
+  }, [filteredAttendanceAnalytics, selectedMonth]);
+  const attendanceRateValue = getAttendanceRate(attendanceTotals);
+  const attendanceRate = attendanceLoading
+    ? "…"
+    : attendanceError
+      ? "Unavailable"
+      : attendanceRateValue === null
+        ? "N/A"
+        : `${attendanceRateValue}%`;
+  const attendanceRateHint = attendanceLoading
+    ? `Loading ${selectedMonthLabel} attendance`
+    : attendanceError
+      ? `${selectedMonthLabel} attendance unavailable`
+      : attendanceRateValue === null
+        ? `No attendance records for ${selectedMonthLabel}`
+        : `${selectedMonthLabel} · Present, Late, and Absent`;
 
-  const scoringMonths = useMemo(() => (
-    [...new Set(analytics.qualityScoreByMonthLevel.map((item) => item.month))].sort().reverse()
-  ), [analytics.qualityScoreByMonthLevel]);
-  const activeScoringMonth = scoringMonths.includes(selectedScoringMonth) ? selectedScoringMonth : scoringMonths[0] || "";
   const monthlyScoreByLevel = useMemo(() => {
     const groups = new Map();
     analytics.qualityScoreByMonthLevel
-      .filter((item) => item.month === activeScoringMonth)
+      .filter((item) => item.month === selectedMonth)
       .forEach((item) => {
         const level = normalizeYearLevel(item.yearLevel || "Unspecified");
         if (selectedYearLevel !== "all" && level !== selectedYearLevel) return;
@@ -649,11 +795,16 @@ const AdminAnalytics = () => {
         average: item.scoredRecords ? Math.round(totalScore / item.scoredRecords) : 0,
       }))
       .sort((left, right) => left.yearLevel.localeCompare(right.yearLevel, undefined, { numeric: true }));
-  }, [activeScoringMonth, analytics.qualityScoreByMonthLevel, selectedYearLevel]);
+  }, [analytics.qualityScoreByMonthLevel, selectedMonth, selectedYearLevel]);
   const selectedMonthScoredTotal = monthlyScoreByLevel.reduce((sum, item) => sum + item.scoredRecords, 0);
   const selectedMonthAverageScore = selectedMonthScoredTotal
     ? Math.round(monthlyScoreByLevel.reduce((sum, item) => sum + item.average * item.scoredRecords, 0) / selectedMonthScoredTotal)
     : 0;
+  const activeLetterboardBoard = Object.hasOwn(LETTERBOARD_OPTIONS, selectedLetterboardBoard)
+    ? selectedLetterboardBoard
+    : "overall";
+  const letterboardRows = (letterboardData?.leaderboards?.[activeLetterboardBoard] || [])
+    .filter((row) => Number(row.rank) <= 5);
 
   const selectedSummaryTotals = useMemo(() => {
     const total = filteredSummary.length;
@@ -719,11 +870,12 @@ const AdminAnalytics = () => {
       if (submission.archived_at || submission.archive_at) return;
       const level = scholarLevelByActiveId.get(submission.scholar_id);
       const status = String(submission.status || "pending").trim().toLowerCase();
+      const submittedAt = getTimestamp(submission.submitted_at);
+      if (getMonthKey(submission.submitted_at) !== selectedMonth) return;
       if (PENDING_REVIEW_STATUSES.has(status)) {
         pendingByLevel[level] = (pendingByLevel[level] || 0) + 1;
       }
 
-      const submittedAt = getTimestamp(submission.submitted_at);
       const reviewedAt = getTimestamp(submission.reviewed_at || submission.approved_at || submission.returned_at);
       if (COMPLETED_REVIEW_STATUSES.has(status)
         && submittedAt !== null
@@ -767,23 +919,23 @@ const AdminAnalytics = () => {
       })
       .filter(Boolean)
       .sort((a, b) => b.pendingReviews - a.pendingReviews || b.activeScholars - a.activeScholars || a.name.localeCompare(b.name));
-  }, [analytics.officerAssignments, analytics.submissions, analytics.users, selectedYearLevel]);
+  }, [analytics.officerAssignments, analytics.submissions, analytics.users, selectedMonth, selectedYearLevel]);
 
   const sentimentSummary = useMemo(() => {
-    const selectedMonth = sentimentTrend.find((item) => item.monthKey === activeSentimentMonth);
-    if (!selectedMonth) return { positive: 0, neutral: 0, negative: 0, total: 0 };
-    const total = selectedMonth.positiveCount + selectedMonth.neutralCount + selectedMonth.negativeCount;
+    const selectedMonthData = sentimentTrend[0];
+    if (!selectedMonthData) return { positive: 0, neutral: 0, negative: 0, total: 0 };
+    const total = selectedMonthData.positiveCount + selectedMonthData.neutralCount + selectedMonthData.negativeCount;
     return {
-      positive: selectedMonth.positive,
-      neutral: selectedMonth.neutral,
-      negative: selectedMonth.negative,
+      positive: selectedMonthData.positive,
+      neutral: selectedMonthData.neutral,
+      negative: selectedMonthData.negative,
       total,
     };
-  }, [activeSentimentMonth, sentimentTrend]);
+  }, [sentimentTrend]);
 
   const currentMonthScoring = useMemo(() => {
     const rows = analytics.qualityScoreByMonthLevel.filter((item) => (
-      item.month === currentMonthKey
+      item.month === selectedMonth
       && (selectedYearLevel === "all" || normalizeYearLevel(item.yearLevel || "Unspecified") === selectedYearLevel)
     ));
     return rows.reduce((totals, item) => {
@@ -797,18 +949,142 @@ const AdminAnalytics = () => {
       totalScore: 0,
       bands: { excellent: 0, good: 0, needsImprovement: 0, nonCompliant: 0 },
     });
-  }, [analytics.qualityScoreByMonthLevel, currentMonthKey, selectedYearLevel]);
+  }, [analytics.qualityScoreByMonthLevel, selectedMonth, selectedYearLevel]);
+
+  const previousMonthComparison = useMemo(() => {
+    const sentiment = { positive: 0, neutral: 0, negative: 0 };
+    const submissionOutcomes = { accepted: 0, rejected: 0 };
+    filteredSubmissions.forEach((submission) => {
+      const submittedMonth = getMonthKey(submission.submitted_at || submission.created_at || submission.date);
+      if (submittedMonth === previousMonthKey
+        && String(submission.submission_type || "").trim().toLowerCase() === "letter") {
+        const bucket = getSentimentBucket(submission.sentiment_label);
+        if (bucket) sentiment[bucket] += 1;
+      }
+
+      const outcome = getReviewOutcome(submission.status);
+      const reviewedMonth = getMonthKey(
+        submission.reviewed_at || submission.approved_at || submission.returned_at
+      );
+      if (outcome && reviewedMonth === previousMonthKey) {
+        submissionOutcomes[outcome === "approved" ? "accepted" : "rejected"] += 1;
+      }
+    });
+
+    const previousAttendance = filteredAttendanceAnalytics
+      .filter((item) => item.month === previousMonthKey)
+      .reduce((totals, item) => ({
+        present: totals.present + item.present,
+        late: totals.late + item.late,
+        absent: totals.absent + item.absent,
+      }), { present: 0, late: 0, absent: 0 });
+    const previousAttendanceRecords = previousAttendance.present
+      + previousAttendance.late
+      + previousAttendance.absent;
+
+    const previousScoring = analytics.qualityScoreByMonthLevel
+      .filter((item) => (
+        item.month === previousMonthKey
+        && (selectedYearLevel === "all" || normalizeYearLevel(item.yearLevel || "Unspecified") === selectedYearLevel)
+      ))
+      .reduce((totals, item) => {
+        const scoredRecords = Number(item.scoredRecords) || 0;
+        totals.scoredRecords += scoredRecords;
+        totals.totalScore += (Number(item.average) || 0) * scoredRecords;
+        return totals;
+      }, { scoredRecords: 0, totalScore: 0 });
+
+    const registrations = analytics.users.filter((user) => {
+      if (user.role !== "scholar"
+        || (selectedYearLevel !== "all" && normalizeYearLevel(user.year_level || "Unknown") !== selectedYearLevel)) {
+        return false;
+      }
+      return getMonthKey(user.created_at) === previousMonthKey;
+    }).length;
+
+    const analyzedSubmissions = sentiment.positive + sentiment.neutral + sentiment.negative;
+    return {
+      month: previousMonthKey,
+      scholarRegistrations: registrations,
+      sentiment: { analyzedSubmissions, ...sentiment },
+      submissionOutcomes,
+      attendance: {
+        available: !attendanceLoading && !attendanceError,
+        records: previousAttendanceRecords,
+        ...previousAttendance,
+        attendanceRate: getAttendanceRate(previousAttendance),
+      },
+      scoring: {
+        scoredRecords: previousScoring.scoredRecords,
+        average: previousScoring.scoredRecords
+          ? Math.round(previousScoring.totalScore / previousScoring.scoredRecords)
+          : null,
+      },
+      requirements: getRequirementSummary(
+        submissionComplianceComparisonTrend.find((item) => item.monthKey === previousMonthKey)
+      ),
+    };
+  }, [
+    analytics.qualityScoreByMonthLevel,
+    analytics.users,
+    attendanceError,
+    attendanceLoading,
+    filteredAttendanceAnalytics,
+    filteredSubmissions,
+    previousMonthKey,
+    selectedYearLevel,
+    submissionComplianceComparisonTrend,
+  ]);
+  const selectedMonthRequirements = getRequirementSummary(submissionComplianceTrend[0]);
 
   const overallAnalyticsSummary = useMemo(() => {
-    const currentSentiment = sentimentTrend.find((item) => item.monthKey === currentMonthKey);
+    const currentSentiment = sentimentTrend[0];
     const sentimentCounts = {
       positive: currentSentiment?.positiveCount || 0,
       neutral: currentSentiment?.neutralCount || 0,
       negative: currentSentiment?.negativeCount || 0,
     };
-    const currentOutcome = submissionOutcomeTrend.find((item) => item.monthKey === currentMonthKey);
-    const currentAttendance = attendanceTrend.find((item) => item.monthKey === currentMonthKey);
-    const currentGrowth = scholarGrowth.find((item) => item.monthKey === currentMonthKey);
+    const currentOutcome = submissionOutcomeTrend[0];
+    const currentAttendance = attendanceTrend[0];
+    const currentGrowth = scholarGrowth[0];
+    const currentAttendanceRate = getAttendanceRate(currentAttendance || {});
+    const currentScoringAverage = currentMonthScoring.scoredRecords
+      ? Math.round(currentMonthScoring.totalScore / currentMonthScoring.scoredRecords)
+      : null;
+    const currentReviewOutcomeCount = (currentOutcome?.approved || 0) + (currentOutcome?.rejected || 0);
+    const previousOutcomeCount = previousMonthComparison.submissionOutcomes.accepted
+      + previousMonthComparison.submissionOutcomes.rejected;
+    const currentSentimentCount = sentimentCounts.positive + sentimentCounts.neutral + sentimentCounts.negative;
+    const previousSentimentCount = previousMonthComparison.sentiment.analyzedSubmissions;
+    const comparisonDeltas = selectedMonthPeriodStatus === "upcoming" ? null : {
+      scholarRegistrations: (currentGrowth?.total || 0) - previousMonthComparison.scholarRegistrations,
+      approvedReviews: (currentOutcome?.approved || 0) - previousMonthComparison.submissionOutcomes.accepted,
+      rejectedReviews: (currentOutcome?.rejected || 0) - previousMonthComparison.submissionOutcomes.rejected,
+      positiveSentimentSharePercentagePoints: getPercentagePointChange(
+        getPercentageShare(sentimentCounts.positive, currentSentimentCount),
+        getPercentageShare(previousMonthComparison.sentiment.positive, previousSentimentCount)
+      ),
+      negativeSentimentSharePercentagePoints: getPercentagePointChange(
+        getPercentageShare(sentimentCounts.negative, currentSentimentCount),
+        getPercentageShare(previousMonthComparison.sentiment.negative, previousSentimentCount)
+      ),
+      approvalRatePercentagePoints: getPercentagePointChange(
+        getPercentageShare(currentOutcome?.approved || 0, currentReviewOutcomeCount),
+        getPercentageShare(previousMonthComparison.submissionOutcomes.accepted, previousOutcomeCount)
+      ),
+      attendanceRatePercentagePoints: attendanceLoading || attendanceError
+        || previousMonthComparison.attendance.available === false
+        ? null
+        : getPercentagePointChange(currentAttendanceRate, previousMonthComparison.attendance.attendanceRate),
+      averageScorePercentagePoints: getPercentagePointChange(
+        currentScoringAverage,
+        previousMonthComparison.scoring.average
+      ),
+      requirementSubmissionRatePercentagePoints: getPercentagePointChange(
+        selectedMonthRequirements.submissionRate,
+        previousMonthComparison.requirements.submissionRate
+      ),
+    };
     const activeScholars = analytics.users.filter((user) => (
       user.role === "scholar"
       && String(user.status || "active").toLowerCase() === "active"
@@ -822,7 +1098,10 @@ const AdminAnalytics = () => {
     });
 
     return {
-      month: currentMonthKey,
+      month: selectedMonth,
+      periodStatus: selectedMonthPeriodStatus,
+      previousMonth: previousMonthComparison,
+      comparisonDeltas,
       overview: {
         totalScholars: selectedSummaryTotals.total,
         averageCompliance: selectedSummaryTotals.avg,
@@ -830,26 +1109,26 @@ const AdminAnalytics = () => {
         pendingLetterReviews,
       },
       yearLevelDistribution: [...levelTotals.entries()].map(([yearLevel, scholars]) => ({ yearLevel, scholars })),
-      scholarGrowth: [{ month: currentMonthKey, registrations: currentGrowth?.total || 0 }],
+      scholarGrowth: [{ month: selectedMonth, registrations: currentGrowth?.total || 0 }],
       sentiment: {
         analyzedSubmissions: sentimentCounts.positive + sentimentCounts.neutral + sentimentCounts.negative,
         ...sentimentCounts,
-        monthly: [{ month: currentMonthKey, ...sentimentCounts }],
+        monthly: [{ month: selectedMonth, ...sentimentCounts }],
       },
       submissionOutcomes: {
-        accepted: currentOutcome?.accepted || 0,
+        accepted: currentOutcome?.approved || 0,
         rejected: currentOutcome?.rejected || 0,
       },
+      requirements: selectedMonthRequirements,
       attendance: {
+        available: !attendanceLoading && !attendanceError,
         records: currentAttendance?.total || 0,
         present: currentAttendance?.present || 0,
         late: currentAttendance?.late || 0,
         absent: currentAttendance?.absent || 0,
-        attendanceRate: currentAttendance?.total
-          ? Math.round(((currentAttendance.present + currentAttendance.late) / currentAttendance.total) * 100)
-          : null,
+        attendanceRate: getAttendanceRate(currentAttendance || {}),
         monthly: [{
-          month: currentMonthKey,
+          month: selectedMonth,
           present: currentAttendance?.present || 0,
           late: currentAttendance?.late || 0,
           absent: currentAttendance?.absent || 0,
@@ -859,15 +1138,13 @@ const AdminAnalytics = () => {
           present,
           late,
           absent,
-          attendanceRate: total ? Math.round(((present + late) / total) * 100) : null,
+          attendanceRate: getAttendanceRate({ present, late, absent }),
         })),
       },
       scoring: {
-        month: currentMonthKey,
+        month: selectedMonth,
         scoredRecords: currentMonthScoring.scoredRecords,
-        average: currentMonthScoring.scoredRecords
-          ? Math.round(currentMonthScoring.totalScore / currentMonthScoring.scoredRecords)
-          : null,
+        average: currentScoringAverage,
         bands: currentMonthScoring.bands,
       },
       archiveRetention: {
@@ -882,13 +1159,18 @@ const AdminAnalytics = () => {
   }, [
     analytics.users,
     archiveRetention,
+    attendanceError,
+    attendanceLoading,
     attendanceByGroup,
     attendanceTrend,
-    currentMonthKey,
+    selectedMonth,
+    selectedMonthPeriodStatus,
     currentMonthScoring,
     officerWorkload,
     pendingLetterReviews,
+    previousMonthComparison,
     scholarGrowth,
+    selectedMonthRequirements,
     scholarsPerLevelData,
     selectedSummaryTotals,
     selectedYearLevel,
@@ -896,13 +1178,98 @@ const AdminAnalytics = () => {
     submissionOutcomeTrend,
   ]);
   const hasAnalyticsData = overallAnalyticsSummary.overview.totalScholars > 0
+    || overallAnalyticsSummary.overview.pendingLetterReviews > 0
     || overallAnalyticsSummary.sentiment.analyzedSubmissions > 0
     || overallAnalyticsSummary.submissionOutcomes.accepted > 0
     || overallAnalyticsSummary.submissionOutcomes.rejected > 0
+    || submissionComplianceTrend.some((item) => item.submitted || item.notSubmitted)
     || overallAnalyticsSummary.attendance.records > 0
     || overallAnalyticsSummary.scoring.scoredRecords > 0
     || overallAnalyticsSummary.archiveRetention.total > 0
-    || overallAnalyticsSummary.operations.activeOfficers > 0;
+    || overallAnalyticsSummary.operations.activeOfficers > 0
+    || previousMonthComparison.scholarRegistrations > 0
+    || previousMonthComparison.sentiment.analyzedSubmissions > 0
+    || previousMonthComparison.submissionOutcomes.accepted > 0
+    || previousMonthComparison.submissionOutcomes.rejected > 0
+    || previousMonthComparison.attendance.records > 0
+    || previousMonthComparison.scoring.scoredRecords > 0
+    || previousMonthComparison.requirements.assigned > 0;
+  const comparisonHighlights = useMemo(() => {
+    const deltas = overallAnalyticsSummary.comparisonDeltas;
+    if (!deltas || selectedMonthPeriodStatus === "upcoming") return [];
+
+    const changes = [];
+    const formatDelta = (value) => `${value > 0 ? "+" : ""}${value}`;
+    const addRateChange = (label, delta, current, previous) => {
+      if (delta === null || current === null || previous === null) return;
+      changes.push(`${label}: ${formatDelta(delta)} percentage points (${current}% vs ${previous}%).`);
+    };
+    const addCountChange = (label, delta, current, previous) => {
+      if (current + previous === 0) return;
+      changes.push(`${label}: ${formatDelta(delta)} (${current} vs ${previous}).`);
+    };
+    const currentAttendance = overallAnalyticsSummary.attendance;
+    addRateChange(
+      "Attendance rate",
+      deltas.attendanceRatePercentagePoints,
+      currentAttendance.attendanceRate,
+      previousMonthComparison.attendance.attendanceRate
+    );
+    addRateChange(
+      "Average letter score",
+      deltas.averageScorePercentagePoints,
+      overallAnalyticsSummary.scoring.average,
+      previousMonthComparison.scoring.average
+    );
+    addRateChange(
+      "Requirement submission rate",
+      deltas.requirementSubmissionRatePercentagePoints,
+      overallAnalyticsSummary.requirements.submissionRate,
+      previousMonthComparison.requirements.submissionRate
+    );
+
+    const currentSentimentTotal = overallAnalyticsSummary.sentiment.analyzedSubmissions;
+    const previousSentimentTotal = previousMonthComparison.sentiment.analyzedSubmissions;
+    addRateChange(
+      "Positive sentiment share",
+      deltas.positiveSentimentSharePercentagePoints,
+      getPercentageShare(overallAnalyticsSummary.sentiment.positive, currentSentimentTotal),
+      getPercentageShare(previousMonthComparison.sentiment.positive, previousSentimentTotal)
+    );
+    addRateChange(
+      "Negative sentiment share",
+      deltas.negativeSentimentSharePercentagePoints,
+      getPercentageShare(overallAnalyticsSummary.sentiment.negative, currentSentimentTotal),
+      getPercentageShare(previousMonthComparison.sentiment.negative, previousSentimentTotal)
+    );
+    addRateChange(
+      "Review approval rate",
+      deltas.approvalRatePercentagePoints,
+      getPercentageShare(overallAnalyticsSummary.submissionOutcomes.accepted,
+        overallAnalyticsSummary.submissionOutcomes.accepted + overallAnalyticsSummary.submissionOutcomes.rejected),
+      getPercentageShare(previousMonthComparison.submissionOutcomes.accepted,
+        previousMonthComparison.submissionOutcomes.accepted + previousMonthComparison.submissionOutcomes.rejected)
+    );
+    addCountChange(
+      "Scholar registrations",
+      deltas.scholarRegistrations,
+      overallAnalyticsSummary.scholarGrowth[0]?.registrations || 0,
+      previousMonthComparison.scholarRegistrations
+    );
+    addCountChange(
+      "Approved reviews",
+      deltas.approvedReviews,
+      overallAnalyticsSummary.submissionOutcomes.accepted,
+      previousMonthComparison.submissionOutcomes.accepted
+    );
+    addCountChange(
+      "Rejected reviews",
+      deltas.rejectedReviews,
+      overallAnalyticsSummary.submissionOutcomes.rejected,
+      previousMonthComparison.submissionOutcomes.rejected
+    );
+    return changes;
+  }, [overallAnalyticsSummary, previousMonthComparison, selectedMonthPeriodStatus]);
   const recommendationRequestKey = JSON.stringify({
     yearLevel: yearLevelOrder.includes(selectedYearLevel) || selectedYearLevel === "all"
       ? selectedYearLevel
@@ -919,7 +1286,7 @@ const AdminAnalytics = () => {
     && aiRecommendationRequest.status === "loading";
 
   useEffect(() => {
-    if (!hasAnalyticsData || cachedRecommendationText) return undefined;
+    if (!hasAnalyticsData || cachedRecommendationText || attendanceLoading) return undefined;
 
     const requestId = ++narrativeRequestId.current;
     const timer = window.setTimeout(async () => {
@@ -963,6 +1330,7 @@ const AdminAnalytics = () => {
   }, [
     hasAnalyticsData,
     cachedRecommendationText,
+    attendanceLoading,
     narrativeRetry,
     recommendationRequestKey,
   ]);
@@ -970,24 +1338,115 @@ const AdminAnalytics = () => {
   // Rule-based alerts remain separate from the AI-generated analytics narrative.
   const earlyWarnings = useMemo(() => {
     const warnings = [];
-    const negative = filteredSentimentSubmissions.filter(item => getSentimentBucket(item.sentiment_label) === 'negative').length;
-    const rejected = filteredSubmissions.filter(item => String(item.status || '').toLowerCase() === 'rejected').length;
-    if (negative) warnings.push({ type: 'negative-sentiment', count: negative, label: 'Review Negative Correspondence', detail: `${negative} submission${negative === 1 ? '' : 's'} with negative sentiment.`, action: 'View', path: '/admin/reports' });
-    if (rejected) warnings.push({ type: 'rejected-submission', count: rejected, label: 'Resolve Rejected Submissions', detail: `${rejected} submission${rejected === 1 ? '' : 's'} require scholar revision.`, action: 'View', path: '/admin/reports' });
-    return warnings.length ? warnings : [{ label: 'No Rule-Based Alerts Detected', detail: 'No negative-sentiment or rejected-submission alerts for this selection.', action: 'View', path: '/admin/reports' }];
-  }, [filteredSentimentSubmissions, filteredSubmissions]);
+    const activeSubmissions = (submissions) => submissions.filter((item) => !item.archived_at && !item.archive_at);
+    const negative = activeSubmissions(filteredSentimentSubmissions)
+      .filter((item) => getSentimentBucket(item.sentiment_label) === 'negative').length;
+    const rejected = activeSubmissions(selectedMonthSubmissions)
+      .filter((item) => String(item.status || '').trim().toLowerCase() === 'rejected').length;
+    if (pendingLetterReviews) warnings.push({
+      type: 'pending-reviews',
+      count: pendingLetterReviews,
+      label: 'Pending letter reviews',
+      detail: `${pendingLetterReviews} unarchived letter${pendingLetterReviews === 1 ? '' : 's'} are pending or under review.`,
+      action: 'View',
+      path: '/admin/reports',
+    });
+    if (negative) warnings.push({
+      type: 'negative-sentiment',
+      count: negative,
+      label: 'Negative-sentiment letters',
+      detail: `${negative} unarchived letter${negative === 1 ? '' : 's'} have negative sentiment.`,
+      action: 'View',
+      path: '/admin/reports',
+    });
+    if (rejected) warnings.push({
+      type: 'rejected-submission',
+      count: rejected,
+      label: 'Rejected submissions',
+      detail: `${rejected} unarchived submission${rejected === 1 ? '' : 's'} currently have rejected status.`,
+      action: 'View',
+      path: '/admin/reports',
+    });
+    return warnings.length ? warnings : [{
+      label: 'No Rule-Based Alerts Detected',
+      detail: 'No pending letter reviews, negative-sentiment letters, or unarchived rejected submissions for this selection.',
+      action: 'View',
+      path: '/admin/reports',
+    }];
+  }, [filteredSentimentSubmissions, selectedMonthSubmissions, pendingLetterReviews]);
 
   const exportCsv = () => {
-    const rows = [["Month", "Positive%", "Neutral%", "Negative%"]];
-    sentimentTrend.forEach((d) => rows.push([d.month, String(d.positive), String(d.neutral), String(d.negative)]));
-    const csv = rows.map((r) => r.join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
+    const rows = [
+      ['Apple Scholar Admin Analytics'],
+      ['Generated at', new Date().toISOString()],
+      ['Year-level filter', selectedYearLevel === 'all' ? 'All year levels' : selectedYearLevel],
+      ['Analytics month', selectedMonth],
+      ['Attendance group filter', activeAttendanceGroup === 'all' ? 'All groups' : activeAttendanceGroup],
+      [],
+      ['Overview'],
+      ['Metric', 'Value'],
+      ['Active scholars', selectedSummaryTotals.total],
+      ['Average compliance (%)', selectedSummaryTotals.avg ?? 'N/A'],
+      ['Pending letter reviews', pendingLetterReviews],
+      ['Letters analyzed', filteredSentimentSubmissions.length],
+      ['Attendance rate (%) - Present, Late, and Absent records', attendanceRateValue ?? 'N/A'],
+      [],
+      ['Scholars by year level'],
+      ['Year level', 'Active scholars'],
+      ...scholarsPerLevelData.map((item) => [item.level, item.total]),
+      [],
+      [`Scholar registrations - ${selectedMonth}`],
+      ['Month', 'Registrations'],
+      ...scholarGrowth.map((item) => [item.month, item.total]),
+      [],
+      [`Assigned requirements due - ${selectedMonth}`],
+      ['Month', 'Submitted', 'Not submitted', 'Total assigned requirements'],
+      ...submissionComplianceTrend.map((item) => [
+        formatAdminMonth(new Date(`${item.monthKey}-01T12:00:00`), { month: 'short', year: 'numeric' }),
+        item.submitted,
+        item.notSubmitted,
+        item.submitted + item.notSubmitted,
+      ]),
+      [],
+      ['Approved finalized letter scoring by year level', selectedMonth],
+      ['Year level', 'Scored records', 'Average score', 'Excellent', 'Good', 'Needs improvement', 'Non-compliant'],
+      ...monthlyScoreByLevel.map((item) => [
+        item.yearLevel, item.scoredRecords, item.average, item.excellent, item.good, item.needsImprovement, item.nonCompliant,
+      ]),
+      [],
+      [`Duty attendance - ${selectedMonth}`],
+      ['Month', 'Present', 'Late', 'Absent', 'Eligible records', 'Attendance rate (%)'],
+      ...attendanceTrend.map((item) => [
+        item.month, item.present, item.late, item.absent, item.total,
+        getAttendanceRate(item) ?? 'N/A',
+      ]),
+      [],
+      [`Letter sentiment - ${selectedMonth}`],
+      ['Month', 'Positive (%)', 'Neutral (%)', 'Negative (%)', 'Positive count', 'Neutral count', 'Negative count'],
+      ...sentimentTrend.map((item) => [
+        item.month, item.positive, item.neutral, item.negative,
+        item.positiveCount, item.neutralCount, item.negativeCount,
+      ]),
+      [],
+      ['Archive retention'],
+      ['Archived scholars', 'Upcoming review', 'Past retention'],
+      [archiveRetention.total, archiveRetention.upcomingCount, archiveRetention.expired],
+      [],
+      ['Officer workload'],
+      ['Officer', 'Year levels', 'Active scholars', 'Pending reviews', 'Average review time (hours)'],
+      ...officerWorkload.map((item) => [
+        item.name, item.levels.join('; '), item.activeScholars, item.pendingReviews,
+        item.averageReviewHours ?? 'N/A',
+      ]),
+    ];
+    const csv = `\uFEFF${serializeCsvRows(rows)}`;
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
     a.download = "analytics_export.csv";
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 
     axios.post(`${API}/export/google-sheets`, { log_only: true, module: 'Analytics', report_resource: 'Admin Analytics', spreadsheet_title: 'Admin Analytics Export', details: 'analytics_export.csv' }, getAuthHeaders())
       .catch((err) => console.error('Analytics export audit log failed:', err));
@@ -1024,7 +1483,7 @@ const AdminAnalytics = () => {
         <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 flex flex-col gap-6">
           <AdminPageHeader
             title="Analytics Dashboard"
-            description="Overview of scholar records, submissions, compliance, and performance."
+            description="Time-based metrics follow the selected month; roster, compliance, and archive data are current snapshots."
           />
           <div role="alert" className="rounded-xl px-4 py-4" style={{ background: `${DANGER}0D`, border: `1px solid ${DANGER}45` }}>
             <p style={{ ...sans, fontSize: '0.86rem', color: DANGER }}>{error}</p>
@@ -1044,9 +1503,24 @@ const AdminAnalytics = () => {
 
         <AdminPageHeader
           title="Analytics Dashboard"
-          description="Overview of scholar records, submissions, compliance, and performance."
+          description="Time-based metrics follow the selected month; roster, compliance, and archive data are current snapshots."
           actions={
             <div className="flex flex-wrap items-center gap-2.5">
+              <FilterSelect
+                label="Filter all analytics by month"
+                value={selectedMonth}
+                onChange={(event) => {
+                  setLetterboardLoading(true);
+                  setLetterboardError("");
+                  setSelectedMonth(event.target.value);
+                }}
+              >
+                {analyticsMonthOptions.map((month) => (
+                  <option key={month} value={month}>
+                    {formatAdminMonth(new Date(`${month}-01T12:00:00`), { month: 'long', year: 'numeric' })}
+                  </option>
+                ))}
+              </FilterSelect>
               <FilterSelect label="Filter by year level" value={selectedYearLevel} onChange={(e) => setSelectedYearLevel(e.target.value)}>
                 {yearLevelOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
               </FilterSelect>
@@ -1058,11 +1532,11 @@ const AdminAnalytics = () => {
           }
         />
 
-        {/* ── Filter note — shown only while a year level is selected ── */}
+        {/* Roster and compliance cards are current snapshots; the month filter applies to dated metrics. */}
         {selectedYearLevel !== "all" && (
           <div className="-mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2.5" style={{ background: `${PRIMARY}08`, border: `1px solid ${BORDER}` }}>
             <p style={{ ...sans, fontSize: '0.85rem', color: INK }}>
-              Showing <strong>{selectedYearLevel}</strong> across all analytics.
+              Monthly metrics: <strong>{selectedMonthLabel}</strong> · <strong>{selectedYearLevel}</strong>. Roster and compliance cards show current snapshots.
             </p>
             <button type="button" onClick={() => setSelectedYearLevel("all")} className="hover:underline"
               style={{ ...sans, fontSize: '0.8rem', fontWeight: 700, color: PRIMARY, background: 'none', border: 'none', cursor: 'pointer', padding: '4px 0' }}>
@@ -1073,10 +1547,10 @@ const AdminAnalytics = () => {
 
         {/* ── Overview ── */}
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
-          <KpiCard icon={Users} label="Total scholars" value={selectedSummaryTotals.total} hint={selectedYearLevel === "all" ? "All year levels" : selectedYearLevel} color={PRIMARY} />
-          <KpiCard icon={ShieldCheck} label="Average compliance" value={selectedSummaryTotals.avg === null ? '—' : `${selectedSummaryTotals.avg}%`} hint="Across scholars with a rate" color={SUCCESS} />
-          <KpiCard icon={MessageSquareText} label="Letters analyzed" value={filteredSentimentSubmissions.length} hint="Open reports" color={BRONZE} onClick={() => navigate('/admin/reports')} />
-          <KpiCard icon={CalendarCheck} label="Attendance rate" value={attendanceRate} hint="Last 6 months, open reports" color={SUCCESS} onClick={() => navigate('/admin/reports')} />
+          <KpiCard icon={Users} label="Active scholars" value={selectedSummaryTotals.total} hint={selectedYearLevel === "all" ? "Current roster snapshot" : `${selectedYearLevel} · current snapshot`} color={PRIMARY} />
+          <KpiCard icon={ShieldCheck} label="Average compliance" value={selectedSummaryTotals.avg === null ? '—' : `${selectedSummaryTotals.avg}%`} hint="Current compliance snapshot" color={SUCCESS} />
+          <KpiCard icon={MessageSquareText} label="Letters analyzed" value={filteredSentimentSubmissions.length} hint={`${selectedMonthLabel} · sentiment analyzed`} color={BRONZE} onClick={() => navigate('/admin/reports')} />
+          <KpiCard icon={CalendarCheck} label="Attendance rate" value={attendanceRate} hint={attendanceRateHint} color={SUCCESS} onClick={() => navigate('/admin/reports')} />
         </div>
 
         {/* ── Monthly summary and alerts ── */}
@@ -1084,7 +1558,11 @@ const AdminAnalytics = () => {
           <ChartCard
             className="lg:col-span-2"
             title="Monthly summary"
-            subtitle="Plain-language summary of this month for the selected year level."
+            subtitle={selectedMonthPeriodStatus === "upcoming"
+              ? `${selectedMonthLabel} has not started; current roster and compliance remain snapshots.`
+              : selectedMonthPeriodStatus === "in_progress"
+                ? `Month-to-date comparison with the previous month; roster and compliance remain current snapshots.`
+                : `Compares ${selectedMonthLabel} with the previous month; roster and compliance remain current snapshots.`}
             footer={!hasAnalyticsData ? null : aiRecommendationLoading ? 'Preparing summary…' : 'Summary is up to date and refreshes when you change the filter.'}
           >
             {!hasAnalyticsData ? (
@@ -1104,6 +1582,29 @@ const AdminAnalytics = () => {
             ) : (
               <div className="flex flex-col gap-3 pl-4" style={{ borderLeft: `3px solid ${BORDER}` }} aria-busy="true">
                 <SkeletonLine /><SkeletonLine width="92%" /><SkeletonLine width="78%" />
+              </div>
+            )}
+            {hasAnalyticsData && selectedMonthPeriodStatus !== "upcoming" && (
+              <div className="mt-5 rounded-xl px-4 py-3" style={{ background: BG, border: `1px solid ${BORDER}` }}>
+                <p style={{ ...sans, fontSize: "0.82rem", fontWeight: 700, color: INK }}>
+                  Month-over-month changes · {previousMonthLabel} → {selectedMonthLabel}
+                </p>
+                {attendanceLoading ? (
+                  <p style={{ ...small, marginTop: 6 }}>Loading comparison metrics…</p>
+                ) : comparisonHighlights.length ? (
+                  <ul className="mt-2 flex flex-col gap-1">
+                    {comparisonHighlights.map((highlight) => (
+                      <li key={highlight} style={{ ...small, lineHeight: 1.5 }}>{highlight}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p style={{ ...small, marginTop: 6 }}>No comparable activity metrics are available for both months.</p>
+                )}
+                {selectedMonthPeriodStatus === "in_progress" && (
+                  <p style={{ ...small, marginTop: 8 }}>
+                    {selectedMonthLabel} is month-to-date; the previous month covers the full month.
+                  </p>
+                )}
               </div>
             )}
           </ChartCard>
@@ -1132,7 +1633,7 @@ const AdminAnalytics = () => {
         <Group title="Scholars" subtitle="Who is in the program and how it is growing.">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch">
           <div className="min-w-0">
-            <ChartCard title="Scholars per Year Level" subtitle="Total scholars in each batch with records.">
+            <ChartCard title="Scholars per Year Level" subtitle="Current active scholar snapshot by year level.">
               {scholarsPerLevelData.length === 0 ? (
                 <div className="flex items-center justify-center text-center" style={{ height: CHART_HEIGHT, ...sans, fontSize: '0.8rem', color: MUTED }}>
                   No scholar records for this selection yet.
@@ -1160,23 +1661,16 @@ const AdminAnalytics = () => {
           <div className="min-w-0">
             <ChartCard
               title="Scholar Growth"
-              subtitle={`Monthly scholar registrations over the last six months${selectedYearLevel === "all" ? "." : ` for ${selectedYearLevel}.`}`}
+              subtitle={`Scholar registrations in ${selectedMonthLabel}${selectedYearLevel === "all" ? "." : ` for ${selectedYearLevel}.`}`}
             >
               <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
-                <AreaChart data={scholarGrowth} margin={CHART_MARGIN}>
-                  <defs>
-                    <linearGradient id="analyticsGrowthFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={PRIMARY} stopOpacity={0.22} />
-                      <stop offset="100%" stopColor={PRIMARY} stopOpacity={0.02} />
-                    </linearGradient>
-                  </defs>
+                <BarChart data={scholarGrowth} margin={CHART_MARGIN}>
                   <CartesianGrid {...gridProps} />
                   <XAxis dataKey="month" tick={axisStyle} stroke={BORDER} />
                   <YAxis tick={axisStyle} stroke={BORDER} allowDecimals={false} />
                   <Tooltip contentStyle={tooltipStyle} />
-                  <Area type="monotone" dataKey="total" name="Registrations" stroke={PRIMARY} strokeWidth={2.5}
-                    fill="url(#analyticsGrowthFill)" dot={{ fill: PRIMARY, r: 3 }} activeDot={{ r: 5 }} />
-                </AreaChart>
+                  <Bar dataKey="total" name="Registrations" fill={PRIMARY} radius={[4, 4, 0, 0]} />
+                </BarChart>
               </ResponsiveContainer>
             </ChartCard>
           </div>
@@ -1187,15 +1681,8 @@ const AdminAnalytics = () => {
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-stretch">
             <ChartCard
               className="lg:col-span-2"
-              title="Scoring Status"
+              title="Approved letter scoring"
               subtitle={selectedMonthScoredTotal ? `${selectedMonthScoredTotal} scored submissions, average ${selectedMonthAverageScore}%.` : 'Monthly letter score bands by year level.'}
-              action={scoringMonths.length > 0 && (
-                <FilterSelect label="Filter scoring by month" value={activeScoringMonth} onChange={(event) => setSelectedScoringMonth(event.target.value)}>
-                  {scoringMonths.map((month) => (
-                    <option key={month} value={month}>{formatAdminMonth(new Date(`${month}-01T12:00:00`), { month: 'short', year: 'numeric' })}</option>
-                  ))}
-                </FilterSelect>
-              )}
             >
               {!analytics.qualityScoreByMonthLevel.length ? (
                 <EmptyState>Scoring data is unavailable. Ensure the backend is updated, then reload.</EmptyState>
@@ -1217,30 +1704,124 @@ const AdminAnalytics = () => {
               )}
             </ChartCard>
 
-            <ChartCard title="Accepted and rejected" subtitle={`Review outcomes per month for ${selectedYearLevel === "all" ? "all year levels" : selectedYearLevel}.`}>
-              {submissionOutcomeTrend.some((item) => item.accepted || item.rejected) ? (
+            <ChartCard
+              title="Submitted and not submitted"
+              subtitle={`Assigned requirements due in ${selectedMonthLabel}, across all requirement types. A matching submission counts regardless of review status.`}
+            >
+              {submissionComplianceTrend.some((item) => item.submitted || item.notSubmitted) ? (
                 <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
-                  <BarChart data={submissionOutcomeTrend} margin={CHART_MARGIN}>
+                  <BarChart data={submissionComplianceTrend} margin={CHART_MARGIN}>
                     <CartesianGrid {...gridProps} />
-                    <XAxis dataKey="month" tick={axisStyle} stroke={BORDER} tickFormatter={monthTickFormatter} />
+                    <XAxis
+                      dataKey="monthKey"
+                      tick={axisStyle}
+                      stroke={BORDER}
+                      tickFormatter={(value) => formatAdminMonth(new Date(`${value}-01T12:00:00`), { month: 'short', year: 'numeric' })}
+                    />
                     <YAxis tick={axisStyle} stroke={BORDER} allowDecimals={false} />
                     <Tooltip contentStyle={tooltipStyle} />
                     <Legend wrapperStyle={legendStyle} />
-                    <Bar dataKey="accepted" fill={SUCCESS} name="Accepted" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="rejected" fill={DANGER} name="Rejected" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="submitted" stackId="submission-status" fill={SUCCESS} name="Submitted" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="notSubmitted" stackId="submission-status" fill={DANGER} name="Not submitted" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               ) : (
-                <EmptyState>No reviewed submissions in the last six months.</EmptyState>
+                <EmptyState>No assigned requirements are due in this month or no submissions are recorded.</EmptyState>
               )}
             </ChartCard>
           </div>
+          <ChartCard
+            title="Monthly Letterboard"
+            subtitle={`Ranks each scholar by their highest approved and finalized letter score for ${selectedMonthLabel}.`}
+            footer="Only approved, finalized monthly letters with scores from 0 to 100 are ranked. The Letterboard is separate from pending review and submission-compliance counts."
+          >
+            {letterboardLoading || (!letterboardError && letterboardData?.period !== selectedMonth) ? (
+              <EmptyState height={190}>Loading monthly Letterboard…</EmptyState>
+            ) : letterboardError ? (
+              <div role="alert" className="flex flex-col items-center justify-center gap-3 text-center rounded-xl px-4" style={{ minHeight: 190, background: BG, border: `1px dashed ${BORDER}` }}>
+                <p style={{ ...sans, fontSize: '0.85rem', color: DANGER }}>{letterboardError}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLetterboardLoading(true);
+                    setLetterboardError("");
+                    setLetterboardRetry((attempt) => attempt + 1);
+                  }}
+                  className="rounded-lg px-3 py-2"
+                  style={{ ...sans, background: SURFACE, border: `1px solid ${BORDER}`, color: PRIMARY, fontSize: '0.8rem', fontWeight: 600 }}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : letterboardRows.length ? (
+              <>
+                <div className="flex gap-2 overflow-x-auto pb-2" role="tablist" aria-label="Letterboard category">
+                  {Object.entries(LETTERBOARD_OPTIONS).map(([key, board]) => {
+                    const active = activeLetterboardBoard === key;
+                    const count = letterboardData?.leaderboards?.[key]?.length || 0;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setSelectedLetterboardBoard(key)}
+                        className="inline-flex shrink-0 items-center gap-2 rounded-lg px-3 py-2"
+                        style={{
+                          ...sans,
+                          background: active ? PRIMARY : BG,
+                          border: `1px solid ${active ? PRIMARY : BORDER}`,
+                          color: active ? '#fff' : INK,
+                          fontSize: '0.76rem',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {board.short}
+                        <span style={{ fontSize: '0.68rem', opacity: 0.8 }}>{count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <ol className="mt-3 divide-y" style={{ borderColor: BORDER, maxHeight: 330, overflowY: 'auto' }}>
+                  {letterboardRows.map((row) => (
+                    <li key={`${row.rank}-${row.name}`} className="flex items-center gap-3 py-3" style={{ borderColor: BORDER }}>
+                      <span className="flex shrink-0 items-center justify-center rounded-full" style={{
+                        width: 34,
+                        height: 34,
+                        background: Number(row.rank) === 1 ? '#F6E8B4' : BG,
+                        color: Number(row.rank) === 1 ? '#8B6815' : PRIMARY,
+                        ...sans,
+                        fontSize: '0.76rem',
+                        fontWeight: 800,
+                      }}>
+                        {Number(row.rank) === 1 ? <Trophy size={15} /> : `#${row.rank}`}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate" style={{ ...sans, color: INK, fontSize: '0.84rem', fontWeight: 600 }}>{row.name}</span>
+                      <span className="shrink-0" style={{ ...sans, color: PRIMARY, fontSize: '0.88rem', fontWeight: 700 }}>
+                        {Number(row.score).toFixed(1)}%
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+                <button
+                  type="button"
+                  onClick={() => navigate('/admin/letter-leaderboard')}
+                  className="mt-4 rounded-lg px-3 py-2"
+                  style={{ ...sans, background: BG, border: `1px solid ${BORDER}`, color: PRIMARY, fontSize: '0.78rem', fontWeight: 600 }}
+                >
+                  Open full Letterboard
+                </button>
+              </>
+            ) : (
+              <EmptyState height={190}>No approved, finalized scored letters for this month and category.</EmptyState>
+            )}
+          </ChartCard>
         </Group>
 
-        <Group title="Duty attendance" subtitle="Present and late both count as attended.">
+        <Group title="Duty attendance" subtitle="Present and late count as attended. Absences are included in the rate denominator.">
         <ChartCard
-          title="Attendance trend"
-          subtitle={`Last six months${selectedYearLevel === "all" ? "" : `, ${selectedYearLevel}`}${activeAttendanceGroup === "all" ? "." : `, ${activeAttendanceGroup}.`}`}
+          title="Duty attendance"
+          subtitle={`${selectedMonthLabel}${selectedYearLevel === "all" ? "" : ` · ${selectedYearLevel}`}${activeAttendanceGroup === "all" ? "." : ` · ${activeAttendanceGroup}.`}`}
           action={
             <FilterSelect label="Filter duty attendance by group" value={activeAttendanceGroup} onChange={(e) => setSelectedAttendanceGroup(e.target.value)}>
               <option value="all">All groups</option>
@@ -1248,7 +1829,24 @@ const AdminAnalytics = () => {
             </FilterSelect>
           }
         >
-          {attendanceTotals.total > 0 ? (
+          {attendanceLoading ? (
+            <EmptyState>Loading attendance for {selectedMonthLabel}…</EmptyState>
+          ) : attendanceError ? (
+            <div role="alert" className="flex flex-col items-center justify-center gap-3 rounded-xl px-4 text-center" style={{ minHeight: CHART_HEIGHT, background: BG, border: `1px dashed ${BORDER}` }}>
+              <p style={{ ...sans, fontSize: '0.85rem', color: DANGER }}>{attendanceError}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setAttendanceResult({ month: "", rows: [], error: "" });
+                  setAttendanceRetry((attempt) => attempt + 1);
+                }}
+                className="rounded-lg px-3 py-2"
+                style={{ ...sans, background: SURFACE, border: `1px solid ${BORDER}`, color: PRIMARY, fontSize: '0.8rem', fontWeight: 600 }}
+              >
+                Retry
+              </button>
+            </div>
+          ) : attendanceTotals.total > 0 ? (
             <>
               <div className="flex flex-wrap gap-3 mb-5">
                 <StatChip label="Present" value={attendanceTotals.present} color={SUCCESS} />
@@ -1270,7 +1868,7 @@ const AdminAnalytics = () => {
               </ResponsiveContainer>
             </>
           ) : (
-            <EmptyState>No duty attendance records in the last six months.</EmptyState>
+            <EmptyState>No duty attendance records in {selectedMonthLabel}.</EmptyState>
           )}
         </ChartCard>
         </Group>
@@ -1278,14 +1876,7 @@ const AdminAnalytics = () => {
         <Group title="Correspondence sentiment" subtitle="Sentiment of analyzed scholar letters.">
           <ChartCard
             title="Sentiment overview"
-            subtitle={activeSentimentMonth ? `Share for ${formatAdminMonth(new Date(`${activeSentimentMonth}-01T12:00:00`), { month: 'long', year: 'numeric' })}. The trend shows the last 6 months.` : 'Monthly sentiment share for analyzed letters.'}
-            action={sentimentTrend.length > 0 && (
-              <FilterSelect label="Filter sentiment by month" value={activeSentimentMonth} onChange={(event) => setSelectedSentimentMonth(event.target.value)}>
-                {sentimentTrend.slice().reverse().map(({ monthKey }) => (
-                  <option key={monthKey} value={monthKey}>{formatAdminMonth(new Date(`${monthKey}-01T12:00:00`), { month: 'short', year: 'numeric' })}</option>
-                ))}
-              </FilterSelect>
-            )}
+            subtitle={`Analyzed letter sentiment for ${selectedMonthLabel}.`}
           >
             {sentimentTrend.length === 0 ? (
               <EmptyState>No analyzed letter sentiment data is available yet.</EmptyState>
@@ -1293,18 +1884,18 @@ const AdminAnalytics = () => {
               <div className="flex flex-col gap-8">
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 lg:gap-6">
                   <div className="min-w-0 lg:col-span-2">
-                    <h4 style={{ ...serif, fontSize: '1rem', fontWeight: 600, color: INK, marginBottom: 10 }}>Trend</h4>
+                    <h4 style={{ ...serif, fontSize: '1rem', fontWeight: 600, color: INK, marginBottom: 10 }}>Monthly sentiment share</h4>
                     <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
-                      <AreaChart data={sentimentTrend} margin={CHART_MARGIN}>
+                      <BarChart data={sentimentTrend} margin={CHART_MARGIN}>
                         <CartesianGrid {...gridProps} />
                         <XAxis dataKey="month" tick={axisStyle} stroke={BORDER} />
                         <YAxis tick={axisStyle} stroke={BORDER} tickFormatter={(value) => `${value}%`} />
                         <Tooltip contentStyle={tooltipStyle} formatter={(value, name) => [`${value}%`, name]} />
                         <Legend wrapperStyle={legendStyle} />
-                        <Area type="monotone" dataKey="positive" stackId="1" stroke={SUCCESS} fill={`${SUCCESS}33`} name="Positive" />
-                        <Area type="monotone" dataKey="neutral" stackId="1" stroke={WARNING} fill={`${WARNING}33`} name="Neutral" />
-                        <Area type="monotone" dataKey="negative" stackId="1" stroke={DANGER} fill={`${DANGER}33`} name="Negative" />
-                      </AreaChart>
+                        <Bar dataKey="positive" stackId="sentiment" fill={SUCCESS} name="Positive" />
+                        <Bar dataKey="neutral" stackId="sentiment" fill={WARNING} name="Neutral" />
+                        <Bar dataKey="negative" stackId="sentiment" fill={DANGER} name="Negative" />
+                      </BarChart>
                     </ResponsiveContainer>
                   </div>
 
@@ -1367,7 +1958,7 @@ const AdminAnalytics = () => {
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 items-stretch">
             <ChartCard
               title="Archive retention watch"
-              subtitle="Archived scholars approaching or past their retention dates."
+              subtitle="Current archived roster and retention dates; not a historical snapshot."
               footer="Retention dates are a review reminder. This panel does not delete records."
               action={
                 <button type="button" onClick={() => navigate('/admin/archive')} className="h-10 sm:h-9 rounded-lg px-3.5 transition-opacity hover:opacity-80"
@@ -1399,8 +1990,8 @@ const AdminAnalytics = () => {
 
             <ChartCard
               title="Officer workload"
-              subtitle="Active scholars and letter reviews per officer."
-              footer="Average review time is the time from submission to review for completed letters. Overlapping assignments can count one letter for several officers."
+              subtitle={`Active scholar counts are current; letter review metrics are for ${selectedMonthLabel}.`}
+              footer={`Average review time for ${selectedMonthLabel} is the time from submission to review for completed letters. Overlapping assignments can count one letter for several officers.`}
               action={
                 <button type="button" onClick={() => navigate('/admin/team-assignments')} className="h-10 sm:h-9 rounded-lg px-3.5 transition-opacity hover:opacity-80"
                   style={{ ...sans, fontSize: '0.8rem', fontWeight: 600, color: PRIMARY, background: `${PRIMARY}0F`, border: 'none', cursor: 'pointer' }}>

@@ -1,6 +1,5 @@
-import { API_ORIGIN } from '../../utils/apiConfig.js';
 import { useNavigate, useLocation } from 'react-router-dom';
-import axios from 'axios';
+import { useAuth } from '../../context/auth';
 import {
     LayoutDashboard, Users, Megaphone, ClipboardList,
     FilePieChart, LogOut, X,
@@ -29,12 +28,12 @@ const body = { fontFamily: "'Inter', 'Segoe UI', sans-serif" };
 const AdminSidebar = ({ isOpen, onClose, collapsed = false }) => {
     const navigate = useNavigate();
     const location = useLocation();
+    const { logout } = useAuth();
     const name = localStorage.getItem('name');
 
     const handleLogout = async () => {
-        await axios.post(`${API_ORIGIN}/api/logout`, {}, { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }).catch(() => {});
-        localStorage.clear();
-        navigate('/login');
+        await logout();
+        navigate('/login', { replace: true });
     };
 
     const handleNavigate = (path) => {
@@ -72,7 +71,7 @@ const AdminSidebar = ({ isOpen, onClose, collapsed = false }) => {
                 { name: 'Analytics', path: '/admin/analytics', icon: BarChart3 },
                 { name: 'Reports', path: '/admin/reports', icon: FilePieChart },
                 { name: 'Letter Leaderboard', path: '/admin/letter-leaderboard', icon: Trophy },
-                { name: 'Donor Reporting Center', path: '/admin/donor', icon: BarChart3 },
+                { name: 'Scholar Sponsorship Reporting Center', path: '/admin/donor', icon: BarChart3 },
             ],
         },
         {

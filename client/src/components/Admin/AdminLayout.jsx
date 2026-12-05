@@ -3,6 +3,7 @@ import axios from 'axios';
 import { Menu } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { getAdminLocale, getAdminTimezone } from '../../utils/adminPreferences';
+import { useAuth } from '../../context/auth';
 import AdminSidebar from './AdminSidebar';
 import appleLogo from '../../assets/logo/applelogo.png';
 
@@ -22,6 +23,7 @@ const AdminLayout = ({ children }) => {
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [adminNotification, setAdminNotification] = useState(null);
     const navigate = useNavigate();
+    const { logout } = useAuth();
 
     useEffect(() => {
         let timeoutId;
@@ -38,8 +40,8 @@ const AdminLayout = ({ children }) => {
             window.clearTimeout(timeoutId);
             const minutes = Number.parseInt(preferences.sessionTimeout, 10);
             const timeoutMs = (Number.isFinite(minutes) && minutes > 0 ? minutes : 30) * 60 * 1000;
-            timeoutId = window.setTimeout(() => {
-                ['token', 'role', 'name', 'email', 'id'].forEach((key) => localStorage.removeItem(key));
+            timeoutId = window.setTimeout(async () => {
+                await logout();
                 navigate('/login', { replace: true });
             }, timeoutMs);
         };
@@ -118,7 +120,7 @@ const AdminLayout = ({ children }) => {
             delete document.documentElement.dataset.adminTimezone;
             document.documentElement.lang = 'en';
         };
-    }, [navigate]);
+    }, [navigate, logout]);
 
     return (
         <div className="flex h-screen overflow-hidden" style={{ background: BG }}>

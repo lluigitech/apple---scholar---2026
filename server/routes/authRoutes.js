@@ -4,14 +4,21 @@ const db = require('../config/db');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { logAuditEvent } = require('../utils/auditLogger');
-const { verifyToken } = require('../middleware/authMiddleware');
+const { verifyToken, revokeToken, normalizeRole } = require('../middleware/authMiddleware');
 const { failedLoginLimit } = require('../middleware/failedLoginLimit');
 const { sendPasswordResetEmail } = require('../utils/notifyHelpers');
 const { isValidPassword, PASSWORD_REQUIREMENTS_ERROR } = require('../utils/passwordPolicy');
 const authController = require('../controllers/authController');
 const accountSetupController = require('../controllers/accountSetupController');
 
-const jwtSecret = process.env.JWT_SECRET || 'apple_scholar_secret_2026';
+const jwtSecret = process.env.JWT_SECRET;
+
+const requireJwtSecret = (res) => {
+    if (jwtSecret) return true;
+    console.error('JWT_SECRET is not configured; refusing authentication operations.');
+    res.status(503).json({ message: 'Authentication service is not configured' });
+    return false;
+};
 
 const calculateAge = (birthDate) => {
     if (!birthDate) return null;
@@ -28,6 +35,7 @@ const calculateAge = (birthDate) => {
 console.log('[authRoutes] module loaded');
 
 router.post('/forgot-password', (req, res) => {
+    if (!requireJwtSecret(res)) return;
     const email = String(req.body?.email || '').trim().toLowerCase();
     const response = { message: 'If an account uses that email, a password reset link has been sent.' };
     if (!email) return res.json(response);
@@ -45,6 +53,7 @@ router.post('/forgot-password', (req, res) => {
 });
 
 router.post('/reset-password', async (req, res) => {
+    if (!requireJwtSecret(res)) return;
     const { token, new_password } = req.body || {};
     if (!token) {
         return res.status(400).json({ error: 'A valid reset token is required.' });
@@ -69,6 +78,7 @@ router.post('/reset-password', async (req, res) => {
 
 // ─── LOGIN ───────────────────────────────────────────────────
 router.post('/login', failedLoginLimit({ windowMs: 15 * 60 * 1000, max: 10 }), (req, res) => {
+    if (!requireJwtSecret(res)) return;
     const loginId = String(req.body?.loginId || '').trim();
     const email = String(req.body?.email || '').trim();
     const password = req.body?.password;
@@ -91,7 +101,7 @@ router.post('/login', failedLoginLimit({ windowMs: 15 * 60 * 1000, max: 10 }), (
             }
 
             const user = data[0];
-            const normalizedRole = typeof user.role === 'string' ? user.role.toLowerCase().trim() : user.role;
+            const normalizedRole = normalizeRole(user.role);
             const currentAge = calculateAge(user.birth_date);
             if (currentAge !== null && currentAge !== Number(user.age)) {
                 db.query('UPDATE users SET age = ? WHERE id = ?', [currentAge, user.id], (ageError) => {
@@ -148,7 +158,7 @@ router.post('/login', failedLoginLimit({ windowMs: 15 * 60 * 1000, max: 10 }), (
             }
 
             const token = jwt.sign(
-                { id: user.id, role: normalizedRole, email: user.email, scholar_id: user.scholar_id },
+                { id: user.id, role: normalizedRole, email: user.email, scholar_id: user.scholar_id, token_use: 'access' },
                 jwtSecret,
                 { expiresIn: '8h' }
             );
@@ -170,6 +180,7 @@ router.post('/login', failedLoginLimit({ windowMs: 15 * 60 * 1000, max: 10 }), (
             return res.json({
                 status: "Success",
                 token,
+                expires_at: jwt.decode(token).exp,
                 role: normalizedRole,
                 name: user.full_name,
                 email: user.email,
@@ -187,15 +198,37 @@ router.post('/login', failedLoginLimit({ windowMs: 15 * 60 * 1000, max: 10 }), (
     });
 });
 
-router.post('/logout', verifyToken, async (req, res) => {
-    await logAuditEvent({
-        req,
-        action: 'logout',
-        module: 'Authentication',
-        details: `User ${req.user.email || req.user.id} logged out`,
-        result: 'success',
+router.get('/session', verifyToken, (req, res) => {
+    return res.json({
+        status: 'Success',
+        user: {
+            id: req.user.id,
+            role: req.user.role,
+            scholar_id: req.user.scholar_id,
+            name: req.user.name,
+            email: req.user.email,
+            year_level: req.user.year_level,
+            must_change_password: req.user.must_change_password,
+            expires_at: req.user.exp,
+        },
     });
-    return res.json({ status: 'Success', message: 'Logged out successfully' });
+});
+
+router.post('/logout', verifyToken, async (req, res) => {
+    try {
+        await revokeToken(req);
+        await logAuditEvent({
+            req,
+            action: 'logout',
+            module: 'Authentication',
+            details: `User ${req.user.email || req.user.id} logged out`,
+            result: 'success',
+        });
+        return res.json({ status: 'Success', message: 'Logged out successfully' });
+    } catch (error) {
+        console.error('Failed to terminate authenticated session:', error);
+        return res.status(500).json({ message: 'Unable to terminate the authenticated session' });
+    }
 });
 
 // ─── CHANGE PASSWORD ─────────────────────────────────────────

@@ -119,3 +119,45 @@ test('QR attendance emails the scholar when present is recorded', async () => {
   });
   assert.equal(response.body.notification.sent_count, 1);
 });
+
+test('QR attendance rejects statuses outside present, late, and absent', async () => {
+  queryCalls.length = 0;
+  const response = await new Promise(resolve => {
+    dutyController.markAttendance({
+      params: { id: '5' },
+      body: { scholar_id: 'SCH-1', status: 'excused', method: 'manual' },
+      user: { id: 42, role: 'staff' },
+    }, {
+      status(statusCode) {
+        return { json: body => resolve({ statusCode, body }) };
+      },
+      json(body) {
+        resolve({ statusCode: 200, body });
+      },
+    });
+  });
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(queryCalls.length, 0);
+});
+
+test('legacy bulk attendance rejects statuses outside present, late, and absent', async () => {
+  queryCalls.length = 0;
+  const response = await new Promise(resolve => {
+    dutyController.bulkSaveAttendance({
+      params: { id: '5' },
+      body: { records: [{ scholar_id: 'SCH-1', status: 'excused' }] },
+      user: { id: 42, role: 'staff' },
+    }, {
+      status(statusCode) {
+        return { json: body => resolve({ statusCode, body }) };
+      },
+      json(body) {
+        resolve({ statusCode: 200, body });
+      },
+    });
+  });
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(queryCalls.length, 0);
+});

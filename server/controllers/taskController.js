@@ -86,13 +86,15 @@ const visibleToUser = async (req, task, scholarAccount = null) => {
 };
 
 exports.getAllTasks = async (req, res) => {
+  const includeInactive = req.user?.role === 'admin' && req.query?.include_inactive === '1';
+  const activeCondition = includeInactive ? '' : 'WHERE t.is_active = 1';
   const sql = `
     SELECT t.id, t.title, t.type, t.due_date, t.recurring, t.instructions, t.source,
            t.created_by, t.created_by_role, u.full_name AS created_by_name,
            t.target_year_levels, t.is_active, t.created_at, t.updated_at
     FROM tasks t
     LEFT JOIN users u ON u.id = t.created_by
-    WHERE t.is_active = 1
+    ${activeCondition}
     ORDER BY t.created_at DESC
   `;
   db.query(sql, async (err, rows) => {

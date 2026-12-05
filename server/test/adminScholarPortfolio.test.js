@@ -195,7 +195,7 @@ test('scholar compliance summary reports official scores and reviewed academic o
   assert.equal(Object.hasOwn(response.body.community_service, 'required_hours'), false);
   assert.equal(Object.hasOwn(response.body.community_service, 'progress'), false);
   assert.deepEqual(response.body.attendance, {
-    present: 1, absent: 1, late: 1, excused: 1, total: 4, rate: 25,
+    present: 1, absent: 2, late: 1, total: 4, rate: 25,
   });
   assert.deepEqual(response.body.academic, { passed_sems: 1, total_sems: 3 });
   assert.equal(response.body.report_submissions.items[0].submission_type, 'letter');

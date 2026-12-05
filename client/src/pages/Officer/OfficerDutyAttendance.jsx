@@ -145,7 +145,8 @@ const KPICard = ({ icon: Icon, label, value, accent, sub, progress }) => (
 );
 
 const StatusBadge = ({ status, checkedOut = false }) => {
-  const normalizedStatus = status === 'excused' ? 'absent' : status;
+  const rawStatus = String(status || '').trim().toLowerCase();
+  const normalizedStatus = rawStatus === 'excused' ? 'absent' : rawStatus;
   const map = {
     present: { label: 'Checked In', color: SUCCESS, background: SUCCESS_BG },
     late:    { label: 'Late',       color: AMBER,   background: AMBER_BG },
@@ -426,7 +427,8 @@ const OfficerDutyAttendance = () => {
       const next = { ...previous };
       list.forEach(scholar => {
         if (scholar.attendance_status) {
-          next[scholar.scholar_id] = scholar.attendance_status === 'excused' ? 'absent' : scholar.attendance_status;
+          const normalizedStatus = String(scholar.attendance_status || '').trim().toLowerCase();
+          next[scholar.scholar_id] = normalizedStatus === 'excused' ? 'absent' : normalizedStatus;
         }
       });
       return next;
@@ -579,14 +581,14 @@ const OfficerDutyAttendance = () => {
   };
 
   const lateCount = qrScholars.filter(s => s.attendance_status === 'late').length;
-  const absentCount = qrScholars.filter(s => s.attendance_status === 'absent' || s.attendance_status === 'excused').length;
+  const absentCount = qrScholars.filter(s => ['absent', 'excused'].includes(String(s.attendance_status || '').trim().toLowerCase())).length;
   const pct = (n) => (qrScholars.length ? Math.round((n / qrScholars.length) * 1000) / 10 : 0);
 
   const ROSTER_FILTERS = [
     { key: 'all',     label: 'All',            count: qrScholars.length, dot: MAROON,  match: () => true },
     { key: 'present', label: 'Checked In',     count: qrScholars.filter(s => s.attendance_status === 'present').length, dot: SUCCESS, match: s => s.attendance_status === 'present' },
     { key: 'late',    label: 'Late',           count: lateCount,         dot: AMBER,   match: s => s.attendance_status === 'late' },
-    { key: 'absent',  label: 'Absent',         count: absentCount,        dot: CLAY,   match: s => s.attendance_status === 'absent' || s.attendance_status === 'excused' },
+    { key: 'absent',  label: 'Absent',         count: absentCount,        dot: CLAY,   match: s => ['absent', 'excused'].includes(String(s.attendance_status || '').trim().toLowerCase()) },
   ];
   const activeFilter = ROSTER_FILTERS.find(f => f.key === rosterFilter) || ROSTER_FILTERS[0];
 

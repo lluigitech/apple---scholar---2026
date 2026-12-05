@@ -8,8 +8,8 @@ import {
 import {
     Users, ShieldCheck, Megaphone,
     AlertTriangle, Clock,
-    ArrowRight, MessageSquare, ShieldAlert, CalendarDays,
-    ClipboardList, Settings, BarChart3, TrendingUp, UserPlus, Gauge,
+    ArrowRight, MessageSquare, CalendarDays,
+    ClipboardList, Settings, BarChart3, TrendingUp, UserPlus, Gauge, Trophy,
 } from 'lucide-react';
 import { formatAdminDate, formatAdminMonth } from '../../utils/adminPreferences';
 import AdminNotifications from '../../components/Admin/AdminNotifications';
@@ -189,6 +189,10 @@ const AdminDashboard = () => {
     const notificationRequestInFlight = useRef(false);
     const [loading, setLoading] = useState(true);
     const [dashboardError, setDashboardError] = useState('');
+    const [leaderboardData, setLeaderboardData] = useState(null);
+    const [leaderboardLoading, setLeaderboardLoading] = useState(true);
+    const [leaderboardError, setLeaderboardError] = useState('');
+    const [leaderboardRetry, setLeaderboardRetry] = useState(0);
 
     const [scholarGrowth, setScholarGrowth] = useState([]);
     const [submissionStatusByMonth, setSubmissionStatusByMonth] = useState([]);
@@ -338,11 +342,29 @@ const AdminDashboard = () => {
         };
     }, [fetchNotificationData]);
 
-    const quickLinks = [
-        { label: 'User Registry', desc: 'Manage access roles', path: '/admin/users', icon: Users },
-        { label: 'Flagged Focus', desc: 'Review critical risk', path: '/admin/flagged', icon: AlertTriangle },
-        { label: 'Security Audit', desc: 'Privacy trail records', path: '/admin/security', icon: ShieldAlert },
-    ];
+    useEffect(() => {
+        let active = true;
+        axios.get(`${API}/scholar/monthly-letter-leaderboard`, authConfig())
+            .then(({ data }) => {
+                if (data?.canViewScores !== true || !Array.isArray(data?.leaderboards?.overall)) {
+                    throw new Error('Monthly letter leaderboard data is unavailable.');
+                }
+                if (active) {
+                    setLeaderboardData(data);
+                    setLeaderboardError('');
+                }
+            })
+            .catch((error) => {
+                if (!active) return;
+                console.error('Unable to load monthly letter leaderboard:', error);
+                setLeaderboardData(null);
+                setLeaderboardError(error.response?.data?.error || error.message || 'Unable to load the leaderboard.');
+            })
+            .finally(() => {
+                if (active) setLeaderboardLoading(false);
+            });
+        return () => { active = false; };
+    }, [leaderboardRetry]);
 
     const activityDotColor = (status) => {
         if (status === 'success') return SUCCESS;
@@ -437,17 +459,19 @@ const AdminDashboard = () => {
             `}</style>
             <div className="w-full max-w-full min-w-0 px-3 sm:px-6 lg:px-8 py-4 sm:py-8 flex flex-col gap-3 sm:gap-5">
 
-                {/* ── Page header (unchanged design; only made responsive) ── */}
-                <header className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 sm:gap-5">
-                    <div className="min-w-0">
-                        <span style={{ ...sans, fontSize: '0.66rem', fontWeight: 700, letterSpacing: '0.24em', textTransform: 'uppercase', color: BRONZE }}>Admin Portal</span>
-                        <h1 style={{ ...serif, fontWeight: 700, color: PRIMARY, marginTop: 4, letterSpacing: '-0.01em', lineHeight: 1.15 }} className="text-[1.55rem] sm:text-[2rem]">Dashboard</h1>
-                        <p style={{ ...sans, fontSize: '0.85rem', color: MUTED, marginTop: 6, maxWidth: 640 }}>
-                            Real-time operational overview of scholars, compliance, governance, security, and institutional performance.
+                <header className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-5 overflow-hidden px-5 py-5 sm:px-7 sm:py-6"
+                    style={{ background: `linear-gradient(120deg, ${PRIMARY_DEEP} 0%, ${PRIMARY} 64%, #87445F 100%)`, borderRadius: RADIUS, boxShadow: '0 14px 32px -20px rgba(74, 23, 48, 0.65)' }}>
+                    <span aria-hidden="true" className="absolute -right-10 -top-24 h-64 w-64 rounded-full"
+                        style={{ border: '1px solid rgba(255,255,255,0.12)', boxShadow: '0 0 0 28px rgba(255,255,255,0.035), 0 0 0 58px rgba(255,255,255,0.025)' }} />
+                    <div className="relative z-10 min-w-0">
+                        <span style={{ ...sans, fontSize: '0.65rem', fontWeight: 700, letterSpacing: '0.2em', textTransform: 'uppercase', color: '#E8C8D4' }}>Apple Scholar · Admin Overview</span>
+                        <h1 style={{ ...serif, fontWeight: 700, color: '#FFFDF9', marginTop: 7, letterSpacing: '-0.02em', lineHeight: 1.1 }} className="text-[1.8rem] sm:text-[2.4rem]">Dashboard</h1>
+                        <p style={{ ...sans, fontSize: '0.84rem', color: 'rgba(255,253,249,0.78)', marginTop: 8, maxWidth: 620, lineHeight: 1.5 }}>
+                            Welcome back, {name || 'Admin'}. Track scholar growth, letter outcomes, and daily operations at a glance.
                         </p>
-                        <p style={{ ...sans, fontSize: '0.8rem', color: MUTED, marginTop: 8 }}>Welcome back, {name || 'Admin'}.</p>
                     </div>
-                    <div className="flex items-center justify-between lg:justify-start gap-4 px-4 py-3 w-full lg:w-auto flex-shrink-0" style={{ ...cardStyle, borderRadius: 14 }}>
+                    <div className="relative z-10 flex items-center justify-between lg:justify-start gap-4 px-4 py-3 w-full lg:w-auto flex-shrink-0"
+                        style={{ background: 'rgba(255,253,249,0.96)', border: '1px solid rgba(255,255,255,0.48)', borderRadius: 14, boxShadow: '0 8px 20px -14px rgba(0,0,0,0.35)' }}>
                         <div className="flex items-center gap-3 min-w-0">
                             <CalendarDays size={18} style={{ color: BRONZE, flexShrink: 0 }} />
                             <div className="min-w-0">
@@ -485,7 +509,7 @@ const AdminDashboard = () => {
                         value={negativeLetters} note={`Out of ${lettersTotal} letters analysed`} />
                 </div>
 
-                {/* ── 2. Quick access — announcements, tasks, duties and admin pages ── */}
+                {/* Operations shortcuts directly under the KPI strip. */}
                 <section aria-labelledby="ops-heading" className="min-w-0 p-4 sm:p-5" style={cardStyle}>
                     <div className="flex items-center gap-3 mb-3.5">
                         <IconBubble icon={Settings} color={PRIMARY} size={36} iconSize={16} />
@@ -496,7 +520,6 @@ const AdminDashboard = () => {
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                        {/* Operations (with live counts) */}
                         {operationsCards.map((card) => {
                             const showCount = card.count !== null && card.count !== undefined && !loading;
                             return (
@@ -515,27 +538,72 @@ const AdminDashboard = () => {
                                 </button>
                             );
                         })}
-
-                        {/* Governance shortcuts */}
-                        {quickLinks.map(link => {
-                            const Icon = link.icon;
-                            return (
-                                <button key={link.path} type="button" onClick={() => navigate(link.path)}
-                                    className="dash-focus dash-hover flex items-center gap-3 p-3 text-left min-w-0"
-                                    style={{ background: SURFACE, border: `1px dashed ${PRIMARY}44`, borderRadius: 14, cursor: 'pointer', minHeight: 64 }}>
-                                    <IconBubble icon={Icon} color={BRONZE} size={38} iconSize={17} />
-                                    <div className="flex-1 min-w-0">
-                                        <p style={{ ...sans, fontSize: '0.82rem', fontWeight: 700, color: INK }}>{link.label}</p>
-                                        <p className="truncate" style={{ ...sans, fontSize: '0.7rem', color: MUTED, marginTop: 1 }}>{link.desc}</p>
-                                    </div>
-                                    <ArrowRight size={14} style={{ color: PRIMARY, flexShrink: 0 }} />
-                                </button>
-                            );
-                        })}
                     </div>
                 </section>
 
-                {/* ── Analytics, ordered by priority ── */}
+                <section aria-label="Monthly Letter Leaderboard preview" className="min-w-0 p-4 sm:p-5" style={cardStyle}>
+                    <PanelHeader
+                        icon={Trophy}
+                        title="Monthly Letter Leaderboard"
+                        subtitle={leaderboardData?.period
+                            ? `${formatAdminMonth(new Date(`${leaderboardData.period}-01T12:00:00`), { month: 'long', year: 'numeric' })} · Top 5 overall`
+                            : 'Top scholar letter scores for the current month.'}
+                        action={<OutlineButton onClick={() => navigate('/admin/letter-leaderboard')}>Full leaderboard</OutlineButton>}
+                    />
+                    {leaderboardLoading ? (
+                        <div className="flex flex-col gap-2" role="status" aria-label="Loading monthly letter leaderboard">
+                            {[0, 1, 2].map((row) => <Skeleton key={row} className="h-11" />)}
+                        </div>
+                    ) : leaderboardError ? (
+                        <div className="flex items-center justify-between gap-3 flex-wrap" role="alert"
+                            style={{ background: `${DANGER}0D`, border: `1px solid ${DANGER}35`, borderRadius: 12, padding: '12px 14px' }}>
+                            <p style={{ ...sans, fontSize: '0.78rem', color: DANGER }}>{leaderboardError}</p>
+                            <button type="button" onClick={() => {
+                                setLeaderboardLoading(true);
+                                setLeaderboardRetry((value) => value + 1);
+                            }} className="dash-focus"
+                                style={{ ...sans, fontSize: '0.74rem', fontWeight: 700, color: PRIMARY, background: SURFACE, border: `1px solid ${BORDER}`, borderRadius: 9, padding: '8px 12px', cursor: 'pointer' }}>
+                                Retry
+                            </button>
+                        </div>
+                    ) : leaderboardData.leaderboards.overall.length === 0 ? (
+                        <p style={{ ...sans, fontSize: '0.8rem', color: MUTED, textAlign: 'center', padding: '20px 8px' }}>
+                            No finalized letter scores for this month yet.
+                        </p>
+                    ) : (
+                        <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                            {leaderboardData.leaderboards.overall.slice(0, 5).map((scholar, index) => (
+                                <li key={`${scholar.rank}-${scholar.name}-${index}`} className="flex items-center gap-3 py-2.5"
+                                    style={{ borderTop: index === 0 ? 'none' : `1px solid ${BORDER}` }}>
+                                    <span className="flex h-8 w-8 items-center justify-center rounded-full flex-shrink-0"
+                                        style={{ ...sans, fontSize: '0.72rem', fontWeight: 800, color: index === 0 ? '#fff' : PRIMARY, background: index === 0 ? PRIMARY : `${PRIMARY}10` }}>
+                                        {scholar.rank}
+                                    </span>
+                                    <p className="min-w-0 flex-1 truncate" style={{ ...sans, fontSize: '0.82rem', fontWeight: 600, color: INK }}>
+                                        {scholar.name}
+                                    </p>
+                                    <span className="flex-shrink-0" style={{ ...sans, fontSize: '0.82rem', fontWeight: 700, color: PRIMARY }}>
+                                        {scholar.score}<span style={{ fontSize: '0.68rem', color: MUTED }}> / 100</span>
+                                    </span>
+                                </li>
+                            ))}
+                        </ol>
+                    )}
+                </section>
+
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pt-1">
+                    <div>
+                        <p style={{ ...sans, fontSize: '0.64rem', fontWeight: 700, letterSpacing: '0.15em', textTransform: 'uppercase', color: BRONZE }}>At a glance</p>
+                        <h2 style={{ ...serif, fontSize: '1.35rem', fontWeight: 700, color: INK, lineHeight: 1.2, marginTop: 3 }}>Trends &amp; outcomes</h2>
+                    </div>
+                    <span className="inline-flex w-fit items-center gap-2 rounded-full px-3 py-1.5"
+                        style={{ ...sans, fontSize: '0.7rem', fontWeight: 600, color: PRIMARY, background: `${PRIMARY}0D`, border: `1px solid ${PRIMARY}22` }}>
+                        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full" style={{ background: SUCCESS }} />
+                        Monthly trends · last 6 months
+                    </span>
+                </div>
+
+                {/* Trends first: prioritize the signals admins need to scan. */}
                 {loading ? (
                     <div className="grid grid-cols-1 gap-3 sm:gap-5">
                         <Skeleton className="h-64 sm:h-72" />
@@ -543,7 +611,7 @@ const AdminDashboard = () => {
                     </div>
                 ) : (
                     <>
-                        {/* 3. Needs attention: Duty attendance + Submission status */}
+                        {/* 1. Duty attendance + submission status */}
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-5">
                             <ChartCard
                                 icon={CalendarDays}
@@ -617,7 +685,7 @@ const AdminDashboard = () => {
                             </ChartCard>
                         </div>
 
-                        {/* 4. Letter quality: Scoring + Sentiment */}
+                        {/* 2. Letter quality: Scoring + Sentiment */}
                         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-3 sm:gap-5">
                             <ChartCard
                                 icon={BarChart3}
@@ -671,7 +739,7 @@ const AdminDashboard = () => {
                                 )}
                             </ChartCard>
 
-                            <ChartCard icon={MessageSquare} title="NLP Sentiment" subtitle="Sentiment analysis of submitted letters.">
+                            <ChartCard icon={MessageSquare} title="Sentiment" subtitle="Sentiment analysis of submitted letters.">
                                 {lettersTotal === 0 ? (
                                     <EmptyState>No sentiment data yet.</EmptyState>
                                 ) : (
@@ -693,7 +761,7 @@ const AdminDashboard = () => {
                             </ChartCard>
                         </div>
 
-                        {/* 5. Risk + Scholar growth */}
+                        {/* 3. Risk + scholar growth */}
                         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-5">
                             <ChartCard icon={ShieldCheck} title="Risk Distribution" subtitle="Flagged scholars by risk level.">
                                 {flaggedTotal === 0 ? (

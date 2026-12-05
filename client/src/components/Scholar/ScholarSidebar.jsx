@@ -1,6 +1,5 @@
-import { API_ORIGIN } from '../../utils/apiConfig.js';
 import { useNavigate, useLocation } from 'react-router-dom';
-import axios from 'axios';
+import { useAuth } from '../../context/auth';
 import {
   LayoutDashboard,
   Upload,
@@ -34,6 +33,7 @@ const body = { fontFamily: "'Inter', 'Segoe UI', sans-serif" };
 const ScholarSidebar = ({ isOpen, onClose, collapsed = false }) => {
   const navigate = useNavigate();
   const location = useLocation();
+  const { logout } = useAuth();
   const name = localStorage.getItem('name');
 
   const handleNavigate = (path) => {
@@ -42,9 +42,8 @@ const ScholarSidebar = ({ isOpen, onClose, collapsed = false }) => {
   };
 
   const handleLogout = async () => {
-    await axios.post(`${API_ORIGIN}/api/logout`, {}, { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }).catch(() => {});
-    localStorage.clear();
-    navigate('/login');
+    await logout();
+    navigate('/login', { replace: true });
   };
 
   const getInitials = (fullName) => {
