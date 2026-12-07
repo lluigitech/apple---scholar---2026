@@ -83,17 +83,23 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 const LoginRoute = () => {
   const { status, logout } = useAuth();
   const logoutStarted = useRef(false);
+  const [logoutAttempted, setLogoutAttempted] = useState(false);
   const [isSigningOut, setIsSigningOut] = useState(false);
 
   useEffect(() => {
     if (!['authenticated', 'unavailable'].includes(status) || logoutStarted.current) return;
     logoutStarted.current = true;
+    setLogoutAttempted(true);
     setIsSigningOut(true);
     void logout().finally(() => setIsSigningOut(false));
   }, [status, logout]);
 
-  if (status === 'checking') return <SessionStatus message="Verifying your session..." />;
-  if (status === 'authenticated' || status === 'unavailable' || isSigningOut) {
+  if (status === 'checking' && !logoutAttempted) {
+    return <SessionStatus message="Verifying your session..." />;
+  }
+  if (isSigningOut || (
+    !logoutAttempted && ['authenticated', 'unavailable'].includes(status)
+  )) {
     return <SessionStatus message="Signing out your current session before showing login..." />;
   }
   return <Login />;
