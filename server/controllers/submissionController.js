@@ -18,6 +18,7 @@ const { logAuditEvent } = require('../utils/auditLogger');
 const { canAccessScholar, logPrivacyAccess } = require('../middleware/privacyAccess');
 const { consumeCompleted, removeSession } = require('../services/resumableUploadService');
 const r2Storage = require('../services/r2StorageService');
+const { checkDistilBertHealth } = require('../services/distilBertService');
 const { evaluateWeightedLetter } = require('../services/weightedLetterScoring');
 const { validateLetterStructure, StructuralValidationError } =
     require('../services/letterStructuralValidation');
@@ -56,17 +57,35 @@ const hybridErrorResponse = (error, res) => {
         });
     }
     if (error?.code === 'DISTILBERT_TIMEOUT') {
+        if (!error.cause) {
+            console.error('[submission-evaluation] DistilBERT evaluation timed out', {
+                code: error.code,
+            });
+        }
         return res.status(504).json({
             error: 'DistilBERT evaluation timed out.',
             code: 'DISTILBERT_TIMEOUT',
         });
     }
-    if (error?.code === 'DISTILBERT_UNAVAILABLE'
-        || error?.code === 'DISTILBERT_INVALID_RESPONSE') {
+    if (error?.name === 'DistilBertError') {
+        console.error('[submission-evaluation] DistilBERT request failed', {
+            code: error.code,
+            upstreamStatus: error.upstreamStatus || null,
+            message: error.message,
+        });
+        const safeMessages = {
+            DISTILBERT_AUTH_FAILED: 'DistilBERT rejected backend authentication. Please contact an administrator.',
+            DISTILBERT_MODEL_LOAD_FAILED: 'DistilBERT could not load its model. Please contact an administrator.',
+            DISTILBERT_INFERENCE_FAILED: 'DistilBERT could not evaluate this letter. No score was generated.',
+            DISTILBERT_TIMEOUT: 'DistilBERT evaluation timed out. No score was generated. Please retry.',
+            DISTILBERT_INVALID_RESPONSE: 'DistilBERT returned an invalid result. No score was generated.',
+            DISTILBERT_INVALID_HEALTH: 'DistilBERT is not ready to evaluate letters. Please retry later.',
+            DISTILBERT_MODEL_UNAVAILABLE: 'DistilBERT is unavailable. No score was generated. Please retry later.',
+            DISTILBERT_UNAVAILABLE: 'DistilBERT is unavailable. No score was generated. Please retry later.',
+            DISTILBERT_UPSTREAM_ERROR: 'DistilBERT evaluation failed. No score was generated. Please retry later.',
+        };
         return res.status(503).json({
-            error: error.code === 'DISTILBERT_INVALID_RESPONSE'
-                ? 'DistilBERT returned an invalid classification response.'
-                : 'DistilBERT evaluation is unavailable.',
+            error: safeMessages[error.code] || 'DistilBERT evaluation failed. No score was generated.',
             code: error.code,
         });
     }
@@ -1109,6 +1128,14 @@ exports.predictLetterScore = async (req, res) => {
             code: 'EVALUATION_FAILED',
         });
     }
+};
+
+exports.getEvaluationHealth = async (_req, res) => {
+    const distilbert = await checkDistilBertHealth();
+    return res.status(distilbert.status === 'online' ? 200 : 503).json({
+        evaluation_enabled: DISTILBERT_HYBRID_MIGRATION_ENABLED,
+        distilbert,
+    });
 };
 
 // PREVIEW / PROXY A REGISTERED FILE

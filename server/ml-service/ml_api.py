@@ -13,7 +13,13 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 MODEL_DIR = Path(os.environ.get("MODEL_DIR", BASE_DIR / "model"))
 API_KEY = os.environ.get("DISTILBERT_API_KEY", "")
 
-evaluator = KalingaEvaluator(MODEL_DIR)
+evaluator = None
+model_load_error = None
+try:
+    evaluator = KalingaEvaluator(MODEL_DIR)
+except Exception as error:
+    model_load_error = error
+    app.logger.exception("DistilBERT model initialization failed.")
 
 if os.environ.get("NODE_ENV") == "production" and not API_KEY:
     raise RuntimeError("DISTILBERT_API_KEY must be configured in production.")
@@ -30,11 +36,19 @@ def authorize_request():
 
 @app.route("/health", methods=["GET"])
 def health():
+    if evaluator is None:
+        return jsonify({
+            "status": "unavailable",
+            "code": "MODEL_LOAD_FAILED",
+            "error": str(model_load_error)[:300],
+        }), 503
+
     return jsonify({
         "status": "online",
         "model": "Kalinga DistilBERT",
-        "categories": evaluator.labels
-    })
+        "categories": evaluator.labels,
+        "device": str(evaluator.device),
+    }), 200
 
 
 @app.route("/classify", methods=["POST"])
@@ -42,6 +56,13 @@ def classify():
     authorization_error = authorize_request()
     if authorization_error:
         return authorization_error
+
+    if evaluator is None:
+        return jsonify({
+            "success": False,
+            "code": "MODEL_LOAD_FAILED",
+            "error": "DistilBERT model is not initialized.",
+        }), 503
 
     data = request.get_json(silent=True)
 
@@ -52,7 +73,11 @@ def classify():
         results = evaluator.classify(data["text"])
     except Exception:
         app.logger.exception("DistilBERT classification failed.")
-        return jsonify({"error": "DistilBERT classification is unavailable."}), 503
+        return jsonify({
+            "success": False,
+            "code": "MODEL_INFERENCE_FAILED",
+            "error": "DistilBERT classification is unavailable.",
+        }), 503
 
     return jsonify({"success": True, "results": results})
 

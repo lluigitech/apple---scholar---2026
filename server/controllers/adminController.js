@@ -724,7 +724,7 @@ exports.updateUser = async (req, res) => {
         let sql, params;
         if (password) {
             const hashedPassword = await bcrypt.hash(password, 10);
-            sql    = `UPDATE users SET full_name=?, email=?, role=?, year_level=?, status=?, password=?, must_change_password=1 WHERE id=?`;
+            sql    = `UPDATE users SET full_name=?, email=?, role=?, year_level=?, status=?, password=? WHERE id=?`;
             params = [full_name, email, role, finalYearLevel, status, hashedPassword, id];
         } else {
             sql    = `UPDATE users SET full_name=?, email=?, role=?, year_level=?, status=? WHERE id=?`;
