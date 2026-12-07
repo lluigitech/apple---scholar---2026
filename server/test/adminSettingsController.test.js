@@ -6,6 +6,7 @@ const dbPath = require.resolve('../config/db');
 let lookupCount = 0;
 let savedPreferences;
 let userUpdateError = null;
+let userUpdateSql = '';
 const connection = {
   beginTransaction(callback) {
     callback(null);
@@ -37,6 +38,7 @@ const fakeDb = {
   query(sql, values, callback) {
     lookupCount += 1;
     if (sql.startsWith('UPDATE users SET full_name=')) {
+      userUpdateSql = sql;
       callback(userUpdateError, { affectedRows: userUpdateError ? 0 : 1 });
       return;
     }
@@ -217,4 +219,22 @@ test('editing a user reports duplicate email addresses as a conflict', async () 
   assert.equal(response.statusCode, 409);
   assert.match(response.body.error, /email address is already in use/i);
   userUpdateError = null;
+});
+
+test('changing an existing user password does not force initial account setup', async () => {
+  userUpdateError = null;
+  userUpdateSql = '';
+
+  const response = await invokeUserUpdate({
+    full_name: 'Scholar Name',
+    email: 'scholar@example.test',
+    role: 'scholar',
+    year_level: 'grade_7',
+    status: 'active',
+    password: 'new-password',
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.match(userUpdateSql, /password=\?/);
+  assert.doesNotMatch(userUpdateSql, /must_change_password\s*=/);
 });

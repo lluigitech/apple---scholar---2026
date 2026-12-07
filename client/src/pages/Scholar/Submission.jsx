@@ -541,7 +541,7 @@ function Submission() {
         })),
       }, {
         headers: { 'Content-Type': 'application/json', ...authHeader() },
-        timeout: 10000,
+        timeout: 65000,
       });
 
       const data = response.data;
@@ -576,9 +576,10 @@ function Submission() {
       const status = err?.response?.status;
       const code = err?.response?.data?.code;
       setEvalResult({
-        error: status === 503
-          ? 'DistilBERT is unavailable. No alternative score was generated. Please retry.'
-          : err?.response?.data?.error || 'The hybrid evaluation could not be completed.',
+        error: err?.response?.data?.error
+          || (status === 503
+            ? 'DistilBERT is unavailable. No alternative score was generated. Please retry.'
+            : 'The hybrid evaluation could not be completed.'),
         code,
         flagged: false,
         evaluationError: true,

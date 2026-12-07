@@ -87,6 +87,7 @@ router.post('/submit', rateLimit({ windowMs: 60 * 60 * 1000, max: 10, message: '
 
 // SCORE LETTER (Scholar-only) — safe model score preview route
 router.post('/score', scoreLimiter, verifyToken, requireRole(['scholar']), submissionController.predictLetterScore);
+router.get('/evaluation-health', verifyToken, requireRole(['admin']), submissionController.getEvaluationHealth);
 
 // Active assigned task deadline state for the authenticated scholar.
 router.get('/deadlines', verifyToken, requireRole(['scholar']), submissionController.getScholarTaskDeadlines);
