@@ -1,5 +1,3 @@
-const { scoreLetterBodyExperimentalV3 } = require('./experimentalLetterBodyScoringV3');
-
 const INVALID_LETTER_MESSAGE = 'This looks like instructions or a task prompt, not a Monthly Letter. Please replace it with your monthly update before submitting.';
 const UNRELATED_LETTER_MESSAGE = 'This text does not appear to contain a monthly progress update. Please add information about your studies, progress, family situation, or challenges before submitting.';
 
@@ -28,27 +26,25 @@ function inspectMonthlyLetterSubmission(value) {
         return { blocked: true, reason: INVALID_LETTER_MESSAGE };
     }
 
-    const evaluation = scoreLetterBodyExperimentalV3(text);
-    const updateCategories = [
-        'Academic Update',
-        'Self-Improvement',
-        'Family Update',
-        'Difficulty Update',
+    const monthlyUpdatePatterns = [
+        /\b(?:stud(y|ies|ied|ying)|school|class|course|assignment|exam|grade|learning|progress)\b/i,
+        /\b(?:family|mother|father|parent|sibling|brother|sister|home|household)\b/i,
+        /\b(?:challenge|difficulty|problem|struggle|hardship|obstacle|improv(e|ed|ement)|practice|goal)\b/i,
     ];
-    const hasRelevantContent = updateCategories.some(
-        (category) => evaluation.categories[category]?.score > 0,
+    const updateMatchCount = monthlyUpdatePatterns.filter(pattern => pattern.test(text)).length;
+    const reportingPeriodPattern =
+        /\b(?:this month|current month|last month|this week|this term|this semester|month of|monthy|monthly|recently|lately|on \d{1,2}[/-]\d{1,2}|in (?:january|february|march|april|may|june|july|august|september|october|november|december))\b/i;
+    const hasReportingPeriod = reportingPeriodPattern.test(text);
+    const clearlyNonReport = (
+        /^(?:hello|hi|test|hi there)[.!]?$/i.test(text)
+        || (text.split(/\s+/).length < 3 && !updateMatchCount)
+        || (updateMatchCount === 0)
+        || (!hasReportingPeriod && updateMatchCount > 0 && !/\b(?:this month|month)\b/i.test(text))
     );
-    const hasReportingPeriod = updateCategories.some((category) => (
-        evaluation.categories[category]?.evidenceIndicators.some((indicator) => (
-            indicator === 'period_or_context_detail'
-            || indicator === 'time_or_circumstance_detected'
-        ))
-    ));
-    const hasMonthlyUpdateEvidence = hasRelevantContent && hasReportingPeriod;
 
     return {
-        blocked: !hasMonthlyUpdateEvidence,
-        reason: hasMonthlyUpdateEvidence ? null : UNRELATED_LETTER_MESSAGE,
+        blocked: clearlyNonReport,
+        reason: clearlyNonReport ? UNRELATED_LETTER_MESSAGE : null,
     };
 }
 

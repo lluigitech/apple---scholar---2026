@@ -53,7 +53,22 @@ test('Officer validation queue includes every submission type and grades in assi
     }
     if (sql.includes('FROM grades g')) {
       callback(null, [
-        { scholar_id: 'S12', full_name: 'Grade 12 Scholar', year_level: 'Grade 12', semester: '1st', academic_year: '2025-2026', subject_name: 'Math', units: 3, grade: '2.0', status: 'pending' },
+        {
+          scholar_id: 'S12',
+          full_name: 'Grade 12 Scholar',
+          year_level: 'Grade 12',
+          semester: '1st',
+          academic_year: '2025-2026',
+          subject_name: 'Math',
+          units: 3,
+          grade: '2.0',
+          status: 'pending',
+          education_level: 'senior_high',
+          grading_system_type: 'gpa',
+          grade_direction: 'higher_is_better',
+          original_average: '2.0',
+          grade_interpretation: 'Good',
+        },
         { scholar_id: 'S10', full_name: 'Grade 10 Scholar', year_level: 'Grade 10', semester: '1st', academic_year: '2025-2026', subject_name: 'Math', units: 3, grade: '2.0', status: 'pending' },
       ]);
       return;
@@ -84,6 +99,11 @@ test('Officer validation queue includes every submission type and grades in assi
   assert.deepEqual(response.body[0].cors.map(item => item.id), [2, 6]);
   assert.equal(response.body[0].other_documents.length, 1);
   assert.equal(response.body[0].grades.length, 1);
+  assert.equal(response.body[0].grades[0].education_level, 'senior_high');
+  assert.equal(response.body[0].grades[0].grading_system_type, 'gpa');
+  assert.equal(response.body[0].grades[0].grade_direction, 'higher_is_better');
+  assert.equal(response.body[0].grades[0].original_average, 2);
+  assert.equal(response.body[0].grades[0].grade_interpretation, 'Good');
 });
 
 test('Officer grade approval is limited to pending records and assigned year levels', async () => {

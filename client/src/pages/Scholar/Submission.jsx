@@ -16,7 +16,7 @@ import ConfirmModal from '../../components/Scholar/SubmissionPage/ConfirmModal';
 import SubmittedView from '../../components/Scholar/SubmissionPage/SubmittedView';
 import SubmissionHistory from '../../components/Scholar/SubmissionPage/SubmissionHistory';
 import ScholarGrades from '../../components/Scholar/SubmissionPage/ScholarGrades';
-import { CHECKLIST, LETTER_BODY_MAX, buildEval, calcInfoScore, calcMediaScore, countWords, classifyQualityScore } from '../../utils/submissionScoring';
+import { CHECKLIST, countWords, classifyQualityScore } from '../../utils/submissionScoring';
 import { uploadResumableFile } from '../../utils/resumableUpload';
 import { getEducationStage, hasEducationProgram } from '../../utils/educationStage';
 import { formatDateOnly, toDateInputValue } from '../../utils/dateOnly';
@@ -288,6 +288,8 @@ function Submission() {
   const [showConfirm, setShowConfirm] = useState(false);
   const [evalResult, setEvalResult] = useState(null);
   const [evaluating, setEvaluating] = useState(false);
+  const [evalFingerprint, setEvalFingerprint] = useState('');
+  const evalRequestRef = useRef(0);
   const userId = localStorage.getItem('id');
 
   const [info, setInfo] = useState({
@@ -321,6 +323,15 @@ function Submission() {
   // UI-only: mobile checklist drawer + drag-over highlight for the upload zone.
   const [checklistOpen, setChecklistOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setEvalResult(null);
+      setEvalFingerprint('');
+      setSubmitError('');
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [body_, info, media]);
 
   const scholarId = localStorage.getItem('scholar_id');
   const updateInfo = (key) => (val) => setInfo(prev => ({ ...prev, [key]: val }));
@@ -500,106 +511,79 @@ function Submission() {
   }, [scholarId, refreshTaskDeadlines]);
 
   const handleEvaluate = async () => {
+    const requestId = ++evalRequestRef.current;
+    const fingerprint = JSON.stringify({
+      body: body_,
+      info,
+      media: media.map(item => ({
+        id: item.id,
+        name: item.file?.name,
+        size: item.file?.size,
+        description: item.description || '',
+      })),
+    });
     setEvaluating(true);
     setChecklistOpen(false);
+    setEvalFingerprint('');
     try {
-      const fallbackEval = buildEval(info, body_, media);
-      const fallbackChecklist = CHECKLIST.map(item => ({ item, passed: item.check(info, body_, media) }));
-      let evalScore = { ...fallbackEval, checklist: fallbackChecklist, source: 'rule_based' };
+      const response = await axios.post(`${API_BASE}/score`, {
+        letter_content: body_,
+        report_date: info.date,
+        name: info.name,
+        age: info.age,
+        year: info.year,
+        course: educationStage === 'college' || educationStage === 'other' ? info.course : '',
+        track_strand: educationStage === 'senior_high' ? info.track_strand : '',
+        school: info.school,
+        media_descriptors: media.map(item => ({
+          id: item.id,
+          description: item.description || '',
+        })),
+      }, {
+        headers: { 'Content-Type': 'application/json', ...authHeader() },
+        timeout: 10000,
+      });
 
-      try {
-        const scoreResponse = await axios.post(`${API_BASE}/score`, {
-          letter_content: body_,
-        }, {
-          headers: { 'Content-Type': 'application/json', ...authHeader() },
-          timeout: 10000,
+      const data = response.data;
+      if (evalRequestRef.current !== requestId) return;
+      if (data?.flagged) {
+        setEvalResult({
+          ...data,
+          flagged: true,
+          flagReason: data.flag_reason || data.error,
+          source: data.scoring_method,
+          overallScore: null,
+          checklist: CHECKLIST.map(item => ({ item, passed: item.check(info, body_, media) })),
         });
-
-        if (scoreResponse?.data?.flagged) {
-          const flaggedResult = {
-            ...fallbackEval,
-            reportScore: 0,
-            mediaScore: 0,
-            infoScore: 0,
-            overallScore: 0,
-            source: 'flagged',
-            flagged: true,
-            flagReason: scoreResponse.data.flag_reason || 'This submission does not appear to be a valid letter.',
-            accepted: false,
-            riskColor: DANGER,
-            riskLabel: 'Invalid Letter',
-            checklist: fallbackChecklist,
-          };
-          console.warn('[letter-score-debug] frontend flagged path selected:', flaggedResult.flagReason);
-          setEvalResult(flaggedResult);
-          setEvaluating(false);
-          setView('evaluation');
-          return;
-        }
-
-        if (scoreResponse?.data?.fallback) {
-          console.log('[letter-score-debug] frontend rule-based fallback path selected.');
-          const fallbackBodyScore = Number(scoreResponse?.data?.body_score);
-          const fallbackMediaScore = calcMediaScore(media);
-          const fallbackInfoScore = calcInfoScore(info);
-          const fallbackOverallScore = Number.isFinite(fallbackBodyScore)
-            ? Math.min(Math.round(fallbackBodyScore) + fallbackMediaScore + fallbackInfoScore, 100)
-            : fallbackEval.overallScore;
-          setEvalResult({
-            ...fallbackEval,
-            reportScore: Number.isFinite(fallbackBodyScore) ? Math.min(Math.round(fallbackBodyScore), LETTER_BODY_MAX) : fallbackEval.reportScore,
-            mediaScore: fallbackMediaScore,
-            infoScore: fallbackInfoScore,
-            overallScore: fallbackOverallScore,
-            checklist: fallbackChecklist,
-            bodyCriteria: scoreResponse?.data?.breakdown,
-            categories: scoreResponse?.data?.categories || fallbackEval.categories,
-            source: 'rule_based_v3',
-            ...classifyQualityScore(fallbackOverallScore),
-          });
-          setEvaluating(false);
-          setView('evaluation');
-          return;
-        }
-
-        const bodyScore = Number(scoreResponse?.data?.body_score);
-        if (Number.isFinite(bodyScore)) {
-          const reportScore = Math.min(Math.max(Math.round(bodyScore), 0), LETTER_BODY_MAX);
-          const mediaScore = calcMediaScore(media);
-          const infoScore = calcInfoScore(info);
-          const overallScore = Math.min(reportScore + mediaScore + infoScore, 100);
-          console.log('[letter-score-debug] frontend rule-based body with TF-IDF classification path selected:', {
-            apiScoreIgnoredForBodyScore: scoreResponse?.data?.score,
-            bodyScoreFromBreakdown: bodyScore,
-            reportScoreOutOf75: reportScore,
-            overallScoreOutOf100: overallScore,
-          });
-          const quality = classifyQualityScore(overallScore);
-
-          evalScore = {
-            ...fallbackEval,
-            reportScore,
-            mediaScore,
-            infoScore,
-            overallScore,
-            source: scoreResponse.data.source || 'rule_based_v3',
-            sentimentLabel: scoreResponse.data.sentiment_label,
-            categories: scoreResponse.data.categories,
-            categoryScore: scoreResponse.data.category_score,
-            bodyCriteria: scoreResponse.data.breakdown,
-            ...quality,
-            qualityLabel: quality.riskLabel,
-          };
-        }
-      } catch (scoreErr) {
-        console.warn('Model score route unavailable; using rule-based fallback.', scoreErr?.message || scoreErr);
+      } else {
+        const overallScore = Number(data.overall_score);
+        const quality = classifyQualityScore(overallScore);
+        setEvalResult({
+          ...data,
+          overallScore,
+          contentScore: Number(data.content_score),
+          ruleScore: Number(data.rule_score),
+          qualityLabel: quality.riskLabel,
+          riskColor: quality.riskColor,
+          qualityStatus: quality.qualityStatus,
+          source: data.scoring_method,
+          checklist: CHECKLIST.map(item => ({ item, passed: item.check(info, body_, media) })),
+        });
       }
-
-      setEvalResult(evalScore);
+      setEvalFingerprint(fingerprint);
     } catch (err) {
-      const fallbackEval = buildEval(info, body_, media);
-      const fallbackChecklist = CHECKLIST.map(item => ({ item, passed: item.check(info, body_, media) }));
-      setEvalResult({ ...fallbackEval, checklist: fallbackChecklist, source: 'rule_based' });
+      if (evalRequestRef.current !== requestId) return;
+      const status = err?.response?.status;
+      const code = err?.response?.data?.code;
+      setEvalResult({
+        error: status === 503
+          ? 'DistilBERT is unavailable. No alternative score was generated. Please retry.'
+          : err?.response?.data?.error || 'The hybrid evaluation could not be completed.',
+        code,
+        flagged: false,
+        evaluationError: true,
+        overallScore: null,
+      });
     } finally {
       setEvaluating(false);
       setView('evaluation');
@@ -609,7 +593,7 @@ function Submission() {
 
   const handleNewSubmission = () => {
     setInfo(prev => ({ ...prev, date: '' }));
-    setBody(''); setMedia([]); setEvalResult(null); setView('editor'); setSubmitError(''); setResubmitNotice('');
+    setBody(''); setMedia([]); setEvalResult(null); setEvalFingerprint(''); setView('editor'); setSubmitError(''); setResubmitNotice('');
     setSubmittedId(null); setSubmittedRecord(null); setSubmissionStatusError('');
   };
 
@@ -622,7 +606,7 @@ function Submission() {
     const reason = item.staff_comment?.trim();
 
     if (item.submission_type === 'letter') {
-      setBody(item.letter_content || ''); setMedia([]); setEvalResult(null); setView('editor');
+      setBody(item.letter_content || ''); setMedia([]); setEvalResult(null); setEvalFingerprint(''); setView('editor');
       setResubmitNotice(
         reason
           ? `Returned by your officer: "${reason}" — please fix the letter, reattach the required photos, then evaluate and resubmit.`
@@ -668,16 +652,18 @@ function Submission() {
       formData.append('course', educationStage === 'college' || educationStage === 'other' ? info.course || '' : '');
       formData.append('track_strand', educationStage === 'senior_high' ? info.track_strand || '' : '');
       formData.append('school', info.school || '');
-      formData.append('quality_score', evalResult.overallScore);
-      formData.append('quality_status', evalResult.qualityStatus);
       formData.append('service_activity', ''); formData.append('service_hours', ''); formData.append('service_date', '');
-      const descriptions = media.map(m => m.description || '');
-      formData.append('media_descriptions', JSON.stringify(descriptions));
+      formData.append('report_date', info.date || '');
+      formData.append('submission_type', 'letter');
       const resumableUploads = [];
+      const captions = [];
       for (const item of media) {
-        resumableUploads.push(await uploadResumableFile(item.file, 'media'));
+        const uploadId = await uploadResumableFile(item.file, 'media');
+        resumableUploads.push(uploadId);
+        captions.push({ fileId: uploadId, description: item.description || '' });
       }
       formData.append('resumable_uploads', JSON.stringify(resumableUploads));
+      formData.append('media_descriptions', JSON.stringify(captions));
       const response = await postWithRetry(`${API_BASE}/submit`, formData);
       const id = response.data?.submissionId;
       setSubmittedId(id || null);
@@ -793,7 +779,22 @@ function Submission() {
   const onReviewScreen = tab === 'submit' && selectedType === 'monthly-report' && view === 'evaluation' && Boolean(evalResult);
   const hasStickyBar = (onEditorScreen || onReviewScreen) && !showConfirm;
   const reviewColor = evalResult?.flagged ? DANGER : (evalResult?.riskColor || PRIMARY);
-  const submitBlocked = deadlineBlocked || Boolean(evalResult?.flagged);
+  const currentEvalFingerprint = JSON.stringify({
+    body: body_,
+    info,
+    media: media.map(item => ({
+      id: item.id,
+      name: item.file?.name,
+      size: item.file?.size,
+      description: item.description || '',
+    })),
+  });
+  const submitBlocked = deadlineBlocked
+    || !evalFingerprint
+    || evalFingerprint !== currentEvalFingerprint
+    || Boolean(evalResult?.flagged)
+    || Boolean(evalResult?.evaluationError)
+    || !Number.isFinite(evalResult?.overallScore);
 
   const stickyBarStyle = {
     background: SURFACE, borderTop: `1px solid ${BORDER}`,
@@ -1119,51 +1120,93 @@ function Submission() {
 
                   {/* Review details — first on phones, right on desktop */}
                   <div className="order-1 lg:order-2 min-w-0 space-y-3">
-                    {evalResult.sentimentLabel && (
-                      <Panel title="LETTER CLASSIFICATION">
-                        <p style={{ ...body, fontSize: '0.8rem', color: MUTED }}>Sentiment: {evalResult.sentimentLabel}</p>
+                    {evalResult.evaluationError ? (
+                      <Panel title="EVALUATION ERROR">
+                        <AlertStrip color={DANGER}>{evalResult.error}</AlertStrip>
+                        <button onClick={handleEvaluate} className="mt-3" style={outlineBtn}>Retry evaluation</button>
                       </Panel>
-                    )}
+                    ) : (
+                      <>
+                        <Panel title="CORRESPONDENCE EVALUATION">
+                          <p style={{ ...body, fontSize: '1.35rem', fontWeight: 800, color: INK }}>
+                            {Number.isFinite(evalResult.overallScore) ? `${evalResult.overallScore.toFixed(2)} / 100` : 'N/A'}
+                          </p>
+                          <p style={{ ...body, fontSize: '0.76rem', color: MUTED, marginTop: 3 }}>
+                            {evalResult.qualityLabel || 'Unclassified'} · {evalResult.evaluation_authority === 'authoritative' ? 'Authoritative evaluation' : 'Provisional evaluation'}
+                          </p>
+                          <p style={{ ...body, fontSize: '0.72rem', color: MUTED, marginTop: 5 }}>
+                            Requirements: {evalResult.requirements_complete ? 'Complete' : 'Incomplete'} · Quality label: {evalResult.qualityLabel || 'Unclassified'}
+                          </p>
+                        </Panel>
 
-                    <Panel title="RULE-BASED SCORING">
-                      <p style={{ ...body, fontSize: '0.85rem', fontWeight: 700, color: INK }}>
-                        Overall: {Number.isFinite(evalResult.overallScore) ? `${evalResult.overallScore}%` : 'N/A'}
-                      </p>
-                      <p style={{ ...body, fontSize: '0.76rem', color: MUTED, marginTop: 3 }}>
-                        Letter body: {Number.isFinite(evalResult.reportScore) ? `${evalResult.reportScore}/75` : 'N/A'}
-                        {' · '}Method: {evalResult.source === 'rule_based_v3' ? 'V3 rule-based' : 'Rule-based'}
-                      </p>
-                      <div className="mt-2.5 space-y-1.5">
-                        {[
-                          ['Documentation', evalResult.mediaScore, 20],
-                          ['Scholar information', evalResult.infoScore, 5],
-                        ].map(([label, score, max]) => (
-                          <div key={label} className="flex items-center justify-between" style={{ ...body, fontSize: '0.74rem', color: MUTED }}>
-                            <span>{label}</span>
-                            <span style={{ fontWeight: 700, color: INK }}>{Number.isFinite(score) ? score : 0}/{max}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </Panel>
-
-                    {evalResult.bodyCriteria?.length > 0 && (
-                      <Panel title="LETTER BODY BREAKDOWN">
-                        <div className="space-y-2.5">
-                          {evalResult.bodyCriteria.map((criterion) => {
-                            const score = Number(criterion.score || 0);
-                            const max = Number(criterion.max || 15);
-                            return (
-                              <div key={criterion.key || criterion.label}>
-                                <div className="flex items-center justify-between gap-2 mb-1" style={{ ...body, fontSize: '0.74rem', color: MUTED }}>
-                                  <span className="min-w-0">{criterion.label || criterion.key}</span>
-                                  <span className="flex-shrink-0" style={{ fontWeight: 700, color: INK }}>{score}/{max}</span>
+                        <Panel title="CONTENT EVALUATION">
+                          <p style={{ ...body, fontSize: '0.85rem', fontWeight: 700, color: INK }}>
+                            {Number(evalResult.contentScore || 0).toFixed(2)} / 75
+                          </p>
+                          <p style={{ ...body, fontSize: '0.68rem', color: MUTED, marginTop: 2 }}>DistilBERT multi-label classification</p>
+                          <div className="mt-2.5 space-y-2.5">
+                            {[
+                              ['academic', 'Academic updates', 45],
+                              ['difficulties', 'Difficulties or problems', 18.75],
+                              ['self_improvement', 'Self-improvement', 7.5],
+                              ['family', 'Family updates', 3.75],
+                            ].map(([key, label, max]) => {
+                              const category = evalResult.content_breakdown?.[key] || {};
+                              const score = Number(category.score || 0);
+                              return (
+                                <div key={key}>
+                                  <div className="flex items-center justify-between gap-2" style={{ ...body, fontSize: '0.74rem', color: MUTED }}>
+                                    <span>{label} · {category.present ? 'Detected' : 'Not detected'}</span>
+                                    <span style={{ fontWeight: 700, color: INK }}>{score.toFixed(2)} / {max}</span>
+                                  </div>
+                                  <MiniBar pct={(score / max) * 100} color={PRIMARY} />
                                 </div>
-                                <MiniBar pct={(score / max) * 100} color={PRIMARY} />
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </Panel>
+                              );
+                            })}
+                          </div>
+                        </Panel>
+
+                        <Panel title="STRUCTURAL EVALUATION">
+                          <p style={{ ...body, fontSize: '0.85rem', fontWeight: 700, color: INK }}>
+                            {Number(evalResult.ruleScore || 0).toFixed(2)} / 25
+                          </p>
+                          <div className="mt-2.5 space-y-2.5">
+                            {[
+                              ['scholar_information', 'Scholar information', 5],
+                              ['paragraph_structure', 'Paragraph structure', 5],
+                              ['picture_documentation', 'Picture documentation', 10],
+                              ['picture_captions', 'Picture captions', 5],
+                            ].map(([key, label, max]) => {
+                              const criterion = evalResult.rule_breakdown?.[key] || {};
+                              const score = Number(criterion.score || 0);
+                              return (
+                                <div key={key}>
+                                  <div className="flex items-center justify-between gap-2" style={{ ...body, fontSize: '0.74rem', color: MUTED }}>
+                                    <span>{label}</span>
+                                    <span style={{ fontWeight: 700, color: INK }}>{score.toFixed(2)} / {max}</span>
+                                  </div>
+                                  <MiniBar pct={(score / max) * 100} color={PRIMARY} />
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </Panel>
+
+                        <Panel title="AUTOMATED FEEDBACK">
+                          {(evalResult.automated_feedback?.length > 0 || evalResult.missing_categories?.length > 0 || evalResult.missing_requirements?.length > 0) ? (
+                            <div className="space-y-1.5">
+                              {(evalResult.automated_feedback || []).map((feedback, index) => (
+                                <AlertStrip key={`${feedback.code || 'feedback'}-${index}`} color={WARNING}>{feedback.message}</AlertStrip>
+                              ))}
+                            </div>
+                          ) : (
+                            <AlertStrip color={SUCCESS}>All structural requirements and content categories are satisfied provisionally.</AlertStrip>
+                          )}
+                          <p style={{ ...body, fontSize: '0.72rem', color: MUTED, marginTop: 8 }}>
+                            Final scores will be verified by the server upon submission.
+                          </p>
+                        </Panel>
+                      </>
                     )}
 
                     {media.length > 0 && (
@@ -1181,7 +1224,7 @@ function Submission() {
 
                     <Panel title="SUBMISSION CHECKLIST">
                       <div className="space-y-1.5">
-                        {evalResult.checklist.map(({ item, passed }) => (
+                        {(evalResult.checklist || []).map(({ item, passed }) => (
                           <div key={item.id} className="flex items-start gap-2 rounded-lg px-3 py-2"
                             style={{ background: passed ? `${SUCCESS}14` : `${DANGER}14`, border: `1px solid ${passed ? SUCCESS : DANGER}33` }}>
                             {passed ? <CheckCircle size={14} style={{ color: SUCCESS, flexShrink: 0, marginTop: 1 }} /> : <XCircle size={14} style={{ color: DANGER, flexShrink: 0, marginTop: 1 }} />}

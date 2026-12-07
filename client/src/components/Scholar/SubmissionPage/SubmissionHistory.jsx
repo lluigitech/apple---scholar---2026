@@ -74,7 +74,7 @@ const AlertStrip = ({ color, icon: Icon, title, children }) => (
 // One card per submission — same underlying computations as before
 // (sentiment %, completeness, word count, missing-item heuristics),
 // now shown as a compact summary that expands for the full breakdown.
-const HistoryCard = ({ item, onResubmit }) => {
+const HistoryCard = ({ item, onResubmit, individualRank }) => {
     const [expanded, setExpanded] = useState(false);
 
     const status = item.status || 'pending';
@@ -86,15 +86,11 @@ const HistoryCard = ({ item, onResubmit }) => {
         ? item.letter_content.trim().split(/\s+/).filter(Boolean).length
         : null;
 
-    const sentimentPct = item.sentiment_score !== null && item.sentiment_score !== undefined
-        ? Math.max(0, Math.min(100, Math.round(((parseFloat(item.sentiment_score) + 1) / 2) * 100)))
-        : null;
-    const sentColor = sentimentPct === null ? MUTED : sentimentPct >= 70 ? SUCCESS : sentimentPct >= 40 ? WARNING : DANGER;
-
-    const completeness = isLetter && item.quality_score !== null && item.quality_score !== undefined
-        ? Math.round(Number(item.quality_score))
-        : null;
-
+    const isHybrid = isLetter && item.scoring_version === 'distilbert_weighted_v1';
+    const overallScore = isHybrid && item.quality_score != null ? Number(item.quality_score) : null;
+    const contentScore = isHybrid && item.content_score != null ? Number(item.content_score) : null;
+    const ruleScore = isHybrid && item.rule_score != null ? Number(item.rule_score) : null;
+    const sentColor = overallScore === null ? MUTED : overallScore >= 75 ? SUCCESS : overallScore >= 50 ? WARNING : DANGER;
     const hasMedia = !!item.media_paths;
 
     const missingItems = [];
@@ -108,7 +104,7 @@ const HistoryCard = ({ item, onResubmit }) => {
     }
 
     const TypeIcon = TYPE_ICONS[item.submission_type] || Mail;
-    const scoreToShow = completeness !== null ? `${completeness}%` : sentimentPct !== null ? `${sentimentPct}/100` : null;
+    const scoreToShow = overallScore !== null ? `${overallScore.toFixed(2)}/100` : null;
 
     return (
         <div className="overflow-hidden" style={{ background: SURFACE, border: `1px solid ${status === 'rejected' || status === 'returned' ? `${DANGER}55` : BORDER}`, borderRadius: RADIUS }}>
@@ -137,6 +133,9 @@ const HistoryCard = ({ item, onResubmit }) => {
                     {scoreToShow && (
                         <span style={{ ...display, fontSize: '0.95rem', fontWeight: 700, color: sentColor }}>{scoreToShow}</span>
                     )}
+                    {individualRank && (
+                        <span style={{ ...body, fontSize: '0.68rem', fontWeight: 700, color: MUTED }}>Rank #{individualRank}</span>
+                    )}
                     <span className="flex items-center gap-1.5"
                         style={{ ...body, fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.02em', textTransform: 'uppercase', color: cfg.color, background: `${cfg.color}14`, padding: '4px 11px', borderRadius: 999 }}>
                         <StatusIcon className="w-3 h-3" />
@@ -151,37 +150,22 @@ const HistoryCard = ({ item, onResubmit }) => {
                     {isLetter && (
                         <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x mb-3" style={{ background: BG, border: `1px solid ${BORDER}`, borderRadius: 12, borderColor: BORDER }}>
                             <div className="p-3 sm:px-4">
-                                <p style={{ ...body, fontSize: '0.64rem', fontWeight: 700, color: BRONZE, letterSpacing: '0.03em', marginBottom: 4 }}>SENTIMENT</p>
+                                <p style={{ ...body, fontSize: '0.64rem', fontWeight: 700, color: BRONZE, letterSpacing: '0.03em', marginBottom: 4 }}>OVERALL</p>
                                 <p style={{ ...body, fontSize: '0.85rem', fontWeight: 700, color: sentColor }}>
-                                    {item.sentiment_label || 'N/A'}{sentimentPct !== null ? ` · ${sentimentPct}/100` : ''}
+                                    {overallScore !== null ? `${overallScore.toFixed(2)} / 100` : 'Legacy evaluation'}
                                 </p>
-                                {sentimentPct !== null && (
-                                    <div className="w-full mt-1.5 overflow-hidden" style={{ height: 4, borderRadius: 999, background: BORDER }}>
-                                        <div className="h-full" style={{ width: `${sentimentPct}%`, background: sentColor, borderRadius: 999 }} />
-                                    </div>
-                                )}
                             </div>
                             <div className="p-3 sm:px-4">
-                                <p style={{ ...body, fontSize: '0.64rem', fontWeight: 700, color: BRONZE, letterSpacing: '0.03em', marginBottom: 4 }}>COMPLETENESS</p>
-                                <p style={{ ...body, fontSize: '0.85rem', fontWeight: 700, color: completeness !== null && completeness >= 80 ? SUCCESS : WARNING }}>
-                                    {completeness !== null ? `${completeness}%` : 'N/A'}
+                                <p style={{ ...body, fontSize: '0.64rem', fontWeight: 700, color: BRONZE, letterSpacing: '0.03em', marginBottom: 4 }}>CONTENT</p>
+                                <p style={{ ...body, fontSize: '0.85rem', fontWeight: 700, color: INK }}>
+                                    {contentScore !== null ? `${contentScore.toFixed(2)} / 75` : 'N/A'}
                                 </p>
-                                {completeness !== null && (
-                                    <div className="w-full mt-1.5 overflow-hidden" style={{ height: 4, borderRadius: 999, background: BORDER }}>
-                                        <div className="h-full" style={{ width: `${completeness}%`, background: completeness >= 80 ? SUCCESS : WARNING, borderRadius: 999 }} />
-                                    </div>
-                                )}
                             </div>
                             <div className="p-3 sm:px-4">
-                                <p style={{ ...body, fontSize: '0.64rem', fontWeight: 700, color: BRONZE, letterSpacing: '0.03em', marginBottom: 4 }}>WORD COUNT</p>
-                                <p style={{ ...body, fontSize: '0.85rem', fontWeight: 700, color: wordCount !== null && wordCount >= 150 ? SUCCESS : DANGER }}>
-                                    {wordCount !== null ? `${wordCount} words` : 'N/A'}
+                                <p style={{ ...body, fontSize: '0.64rem', fontWeight: 700, color: BRONZE, letterSpacing: '0.03em', marginBottom: 4 }}>STRUCTURE</p>
+                                <p style={{ ...body, fontSize: '0.85rem', fontWeight: 700, color: INK }}>
+                                    {ruleScore !== null ? `${ruleScore.toFixed(2)} / 25` : 'N/A'}
                                 </p>
-                                {wordCount !== null && (
-                                    <p style={{ ...body, fontSize: '0.66rem', marginTop: 5, fontWeight: 700, color: wordCount >= 150 ? SUCCESS : DANGER }}>
-                                        {wordCount >= 150 ? '✓ Meets minimum' : '✗ Below 150 min'}
-                                    </p>
-                                )}
                             </div>
                         </div>
                     )}
@@ -193,6 +177,32 @@ const HistoryCard = ({ item, onResubmit }) => {
                             </AlertStrip>
                         </div>
                     )}
+
+                    {isHybrid && (() => {
+                        let missingCategories = [];
+                        let missingRequirements = [];
+                        try {
+                            missingCategories = JSON.parse(item.missing_categories || '[]');
+                            missingRequirements = JSON.parse(item.missing_requirements || '[]');
+                        } catch (parseError) {
+                            console.warn('Could not parse historical hybrid evaluation feedback.', parseError);
+                        }
+                        const feedback = [
+                            ...missingCategories.map(value => `Missing content: ${String(value).replaceAll('_', ' ')}`),
+                            ...missingRequirements,
+                        ];
+                        return feedback.length > 0 ? (
+                            <div className="mb-3">
+                                <AlertStrip color={WARNING} title="Automated feedback">
+                                    {feedback.map((message, index) => <span key={index} className="block">· {message}</span>)}
+                                </AlertStrip>
+                            </div>
+                        ) : (
+                            <div className="mb-3">
+                                <AlertStrip color={SUCCESS} title="Automated feedback">All structural requirements and content categories are satisfied.</AlertStrip>
+                            </div>
+                        );
+                    })()}
 
                     {/* ── Officer feedback — soft comment container ──── */}
                     {item.staff_comment && (
@@ -238,6 +248,27 @@ const SubmissionHistory = ({ history = [], loading = false, error = '', onResubm
     const filteredHistory = selectedYear === 'all'
         ? history
         : history.filter(item => academicYearOf(item.submitted_at) === selectedYear);
+
+    const individualRanks = useMemo(() => {
+        const ranked = history
+            .filter(item => item.submission_type === 'letter'
+                && item.scoring_version === 'distilbert_weighted_v1'
+                && item.evaluation_authority === 'authoritative'
+                && item.quality_score != null)
+            .map(item => ({ id: item.id, score: Number(item.quality_score) }))
+            .sort((a, b) => b.score - a.score);
+        const ranks = new Map();
+        let lastScore = null;
+        let rank = 0;
+        ranked.forEach((item, index) => {
+            if (item.score !== lastScore) {
+                rank = index + 1;
+                lastScore = item.score;
+            }
+            ranks.set(item.id, rank);
+        });
+        return ranks;
+    }, [history]);
 
     return (
         <div style={{ ...body }}>
@@ -320,7 +351,7 @@ const SubmissionHistory = ({ history = [], loading = false, error = '', onResubm
                         {/* ── Submission cards ──────────────────────────── */}
                         <div className="space-y-3">
                             {filteredHistory.map(item => (
-                                <HistoryCard key={item.id} item={item} onResubmit={onResubmit} />
+                                <HistoryCard key={item.id} item={item} onResubmit={onResubmit} individualRank={individualRanks.get(item.id)} />
                             ))}
                             {filteredHistory.length === 0 && (
                                 <p style={{ ...body, fontSize: '0.82rem', color: MUTED, textAlign: 'center', padding: '32px 0' }}>

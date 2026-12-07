@@ -15,6 +15,7 @@ const ALLOWED_MIME_TYPES = new Set([
     'application/msword',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 ]);
+const GRADE_PROOF_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'application/pdf']);
 
 const sessionDir = (id) => path.join(ROOT, id);
 const metadataPath = (id) => path.join(sessionDir(id), 'metadata.json');
@@ -42,7 +43,8 @@ const createSession = async ({ scholarId, originalName, mimetype, size, fieldnam
     const normalizedChunks = Number(totalChunks);
     if (!scholarId || !originalName || !ALLOWED_FIELDS.has(fieldname)) throw Object.assign(new Error('Invalid upload session data'), { statusCode: 400 });
     if (!Number.isInteger(normalizedSize) || normalizedSize < 1 || normalizedSize > MAX_FILE_SIZE) throw Object.assign(new Error('File must be between 1 byte and 10 MB'), { statusCode: 400 });
-    if (!ALLOWED_MIME_TYPES.has(mimetype)) throw Object.assign(new Error('Unsupported file type'), { statusCode: 400 });
+    const allowedMimeTypes = fieldname === 'proof' ? GRADE_PROOF_MIME_TYPES : ALLOWED_MIME_TYPES;
+    if (!allowedMimeTypes.has(mimetype)) throw Object.assign(new Error('Unsupported file type'), { statusCode: 400 });
     if (!Number.isInteger(normalizedChunks) || normalizedChunks < 1 || normalizedChunks > Math.ceil(MAX_FILE_SIZE / MAX_CHUNK_SIZE)) throw Object.assign(new Error('Invalid chunk count'), { statusCode: 400 });
 
     const id = crypto.randomUUID();

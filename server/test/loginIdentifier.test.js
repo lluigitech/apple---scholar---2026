@@ -133,6 +133,27 @@ test('login rejects missing identifiers or password without querying the databas
   assert.equal(capturedQuery, undefined);
 });
 
+test('login interprets a string zero password-change flag as false', async () => {
+  queryResult = [{
+    scholar_id: 'SCH-2026-0162',
+    role: 'scholar',
+    id: 1,
+    full_name: 'Test User',
+    email: 'user@example.com',
+    password: 'correct-password',
+    must_change_password: '0',
+  }];
+
+  const response = await invokeLogin({
+    loginId: 'SCH-2026-0162',
+    email: 'user@example.com',
+    password: 'correct-password',
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.payload.must_change_password, false);
+});
+
 test('archived users cannot sign in even with valid credentials', async () => {
   queryResult = [{
     scholar_id: 'ADM-2026-0001',

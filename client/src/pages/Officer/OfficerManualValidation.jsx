@@ -12,6 +12,7 @@ import FilePreviewModal from '../../components/Officer/ManualValidation/FilePrev
 import { fileKind } from '../../utils/submissionHelpers';
 import { formatYearLevelLabel } from '../../utils/yearLevelLabels';
 import { readOfficerWorkPreferences } from '../../utils/officerWorkPreferences';
+import { educationLevelLabel, GRADING_SYSTEM_LABELS } from '../../utils/academicGrading';
 
 const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:5000').replace(/\/+$/, '');
 const API = API_BASE.endsWith('/api') ? API_BASE : `${API_BASE}/api`;
@@ -38,7 +39,6 @@ const normalizeYearLevelKey = value => {
 const BG = '#F7F4EE';        // page background
 const SURFACE = '#FFFDF9';   // card surface
 const MAROON = '#6D2140';    // primary
-const MAROON_DEEP = '#4A1729';
 const GOLD = '#A9784E';      // accent
 const BORDER = '#E7D8C7';    // border
 const SUCCESS = '#2F855A';
@@ -64,6 +64,9 @@ const authHeader = () => {
 // ── Status mapping for task submission state ───────────────────
 const SEAL_MAP = {
   submitted: { label: 'Submitted', color: SUCCESS },
+  pending: { label: 'Pending Review', color: WARNING },
+  approved: { label: 'Approved', color: SUCCESS },
+  rejected: { label: 'Returned for Revision', color: DANGER },
 };
 const statusKeyOf = item => {
   const status = String(item?.status || 'pending').trim().toLowerCase();
@@ -254,7 +257,19 @@ const describeEntry = (category, scholar, item, resolveFile) => {
     typeLabel = 'Grades';
     docLabel = `${item.semester} · AY ${item.academic_year}`;
     previewPath = item.proof_path;
-    extras.push({ text: `GWA ${item.gwa ?? '—'}`, color: MUTED });
+    const averageLabel = {
+      percentage: 'General Average',
+      numerical: 'GWA',
+      gpa: 'GPA',
+      custom: 'Original Grade',
+    }[item.grading_system_type] || 'Grade';
+    extras.push({ text: `${educationLevelLabel(item.education_level)} · ${GRADING_SYSTEM_LABELS[item.grading_system_type] || 'Legacy scale'}`, color: MUTED });
+    extras.push({ text: `${averageLabel} ${item.original_average ?? item.gwa ?? '—'}`, color: MAROON });
+    if (['numerical', 'custom'].includes(item.grading_system_type) && item.grade_direction) {
+      extras.push({ text: item.grade_direction === 'lower_is_better' ? 'Lower is Better' : 'Higher is Better', color: MUTED });
+    }
+    if (item.grade_interpretation) extras.push({ text: item.grade_interpretation, color: SUCCESS });
+    if (item.total_units > 0) extras.push({ text: `${item.total_units} total units`, color: MUTED });
   } else if (category === 'cor') {
     typeLabel = 'COR';
     docLabel = 'Certificate of Registration';
@@ -269,7 +284,7 @@ const describeEntry = (category, scholar, item, resolveFile) => {
   return {
     typeLabel, docLabel, extras, previewPath, url,
     dateText: fmtDate(item.submitted_at),
-    status: 'submitted',
+    status: category === 'grades' ? item.status || 'pending' : 'submitted',
     yearLabel: formatYearLevelLabel(normalizeYearLevelKey(scholar.year_level)),
   };
 };
@@ -281,7 +296,7 @@ const Avatar = ({ name, id }) => (
   </span>
 );
 
-const ActionButtons = ({ category, item, d, onPreview, onViewLetter, pdfBusy }) => (
+const ActionButtons = ({ category, item, d, onPreview, onViewLetter, onReviewGrade, reviewBusy, pdfBusy }) => (
   <div className="flex items-center gap-1.5 flex-wrap" onClick={e => e.stopPropagation()}>
     {d.url ? (
       <>
@@ -309,6 +324,20 @@ const ActionButtons = ({ category, item, d, onPreview, onViewLetter, pdfBusy }) 
     ) : (
       <span style={{ ...sans, fontSize: '0.7rem', color: '#B8A999' }}>No file</span>
     )}
+    {category === 'grades' && String(item.status || 'pending').toLowerCase() === 'pending' && (
+      <>
+        <button type="button" onClick={() => onReviewGrade(item, 'approved')} disabled={reviewBusy}
+          className="flex items-center gap-1 px-2.5 py-1.5 rounded-full disabled:opacity-50"
+          style={{ ...sans, fontSize: '0.68rem', fontWeight: 700, color: SUCCESS, background: `${SUCCESS}14`, border: 'none', cursor: reviewBusy ? 'wait' : 'pointer' }}>
+          <CheckCircle2 size={12} /> Approve
+        </button>
+        <button type="button" onClick={() => onReviewGrade(item, 'rejected')} disabled={reviewBusy}
+          className="flex items-center gap-1 px-2.5 py-1.5 rounded-full disabled:opacity-50"
+          style={{ ...sans, fontSize: '0.68rem', fontWeight: 700, color: DANGER, background: `${DANGER}14`, border: 'none', cursor: reviewBusy ? 'wait' : 'pointer' }}>
+          <XCircle size={12} /> Return
+        </button>
+      </>
+    )}
   </div>
 );
 
@@ -334,6 +363,7 @@ const OfficerManualValidation = () => {
 
   const [filePreview, setFilePreview] = useState(null);
   const [generatingPdfId, setGeneratingPdfId] = useState(null);
+  const [gradeReviewBusyKey, setGradeReviewBusyKey] = useState(null);
   const [letterViewError, setLetterViewError] = useState('');
   const fetchData = useCallback(async () => {
     try {
@@ -522,6 +552,37 @@ const OfficerManualValidation = () => {
     }
   };
 
+  const handleGradeReview = async (item, status) => {
+    let staffComment;
+    if (status === 'rejected') {
+      staffComment = window.prompt('Enter the reason for returning this grade submission:');
+      if (staffComment === null) return;
+      staffComment = staffComment.trim();
+      if (!staffComment) {
+        setFetchError('A reason is required when returning grades.');
+        return;
+      }
+    }
+
+    const key = `${item.scholar_id}|${item.semester}|${item.academic_year}`;
+    setGradeReviewBusyKey(key);
+    setFetchError('');
+    try {
+      await axios.put(`${API}/submission/grades/review`, {
+        scholar_id: item.scholar_id,
+        semester: item.semester,
+        academic_year: item.academic_year,
+        status,
+        staff_comment: staffComment,
+      }, { headers: authHeader() });
+      await fetchData();
+    } catch (error) {
+      setFetchError(error.response?.data?.error || 'Unable to update the grade submission review.');
+    } finally {
+      setGradeReviewBusyKey(null);
+    }
+  };
+
   const activeCategoryMeta = CATEGORIES.find(c => c.key === activeCategory);
   const rowKey = (scholar, item) => `${scholar.scholar_id}-${activeCategory}-${item.id ?? `${item.semester}-${item.academic_year}`}`;
 
@@ -691,6 +752,7 @@ const OfficerManualValidation = () => {
                       <tbody>
                         {pageEntries.map(({ scholar, item }) => {
                           const d = describeEntry(activeCategory, scholar, item, resolveFile);
+                          const reviewKey = `${item.scholar_id}|${item.semester}|${item.academic_year}`;
                           return (
                             <tr key={rowKey(scholar, item)} className="ov-row" style={{ borderTop: `1px solid ${BORDER}` }}>
                               <td style={tdStyle}>
@@ -716,7 +778,9 @@ const OfficerManualValidation = () => {
                               <td style={tdStyle}><StatusPill status={d.status} /></td>
                               <td style={tdStyle}>
                                 <ActionButtons category={activeCategory} item={item} d={d} onPreview={handlePreview}
-                                  onViewLetter={handleViewLetter} pdfBusy={generatingPdfId !== null && generatingPdfId === item.id} />
+                                  onViewLetter={handleViewLetter} onReviewGrade={handleGradeReview}
+                                  reviewBusy={gradeReviewBusyKey === reviewKey}
+                                  pdfBusy={generatingPdfId !== null && generatingPdfId === item.id} />
                               </td>
                             </tr>
                           );
@@ -729,6 +793,7 @@ const OfficerManualValidation = () => {
                   <div className="submission-cards flex flex-col gap-3 p-3">
                     {pageEntries.map(({ scholar, item }) => {
                       const d = describeEntry(activeCategory, scholar, item, resolveFile);
+                      const reviewKey = `${item.scholar_id}|${item.semester}|${item.academic_year}`;
                       return (
                         <div key={rowKey(scholar, item)}
                           style={{ borderRadius: RADIUS_SM, padding: workPreferences.density === 'compact' ? 10 : 14, background: SURFACE, border: `1px solid ${BORDER}` }}>
@@ -750,7 +815,9 @@ const OfficerManualValidation = () => {
                             )}
                             <div className="mt-3">
                               <ActionButtons category={activeCategory} item={item} d={d} onPreview={handlePreview}
-                                onViewLetter={handleViewLetter} pdfBusy={generatingPdfId !== null && generatingPdfId === item.id} />
+                                onViewLetter={handleViewLetter} onReviewGrade={handleGradeReview}
+                                reviewBusy={gradeReviewBusyKey === reviewKey}
+                                pdfBusy={generatingPdfId !== null && generatingPdfId === item.id} />
                             </div>
                           </div>
                         </div>

@@ -11,7 +11,7 @@ const match = controllerContent.match(/INSERT INTO submissions \([\s\S]*?\) VALU
 assert.ok(match, 'submission insert block should exist in the controller');
 
 const placeholderCount = (match[1].match(/\?/g) || []).length;
-assert.strictEqual(placeholderCount, 18, 'submission insert query must provide one placeholder for each insert column');
+assert.strictEqual(placeholderCount, 27, 'submission insert query must provide one placeholder for each insert column');
 assert.match(
   controllerContent,
   /contentPrediction\?\.sentiment_score === -1 \? 1 : 0/,

@@ -70,7 +70,7 @@ test('one finalized score is ranked first and returned only as public ranking fi
     });
     assert.equal(Object.hasOwn(body.leaderboards.overall[0], 'score'), false);
     assert.equal(body.canViewScores, false);
-    const rankingQuery = queries.find(query => query.sql.includes('MAX(s.quality_score)'));
+    const rankingQuery = queries.find(query => query.sql.includes('AVG(s.quality_score)'));
     assert.match(rankingQuery.sql, /s\.submission_type = 'letter'/);
     assert.match(rankingQuery.sql, /s\.status = 'approved'/);
     assert.match(rankingQuery.sql, /s\.finalized_at IS NOT NULL/);
@@ -130,7 +130,7 @@ test('duplicate submissions are grouped by scholar and ties do not use name or s
 
     assert.deepEqual(body.leaderboards.overall.map(row => row.rank), [1, 1, 3]);
     assert.ok(body.leaderboards.overall.every(row => !Object.hasOwn(row, 'score')));
-    assert.match(queries[1].sql, /MAX\(s\.quality_score\)/);
+    assert.match(queries[1].sql, /AVG\(s\.quality_score\)/);
     assert.match(queries[1].sql, /GROUP BY s\.scholar_id/);
     assert.doesNotMatch(queries[1].sql, /ORDER BY[^;]*(full_name|submitted_at)/i);
 });

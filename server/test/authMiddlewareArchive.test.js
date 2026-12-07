@@ -6,6 +6,7 @@ process.env.JWT_SECRET = 'test-secret-not-for-production';
 const middlewarePath = require.resolve('../middleware/authMiddleware');
 let userStatus = 'active';
 let userRole = 'admin';
+let mustChangePassword = 0;
 let revokedTokenIds = new Set();
 const originalLoad = Module._load;
 
@@ -39,7 +40,7 @@ Module._load = function (request, parent, isMain) {
             role: userRole,
             scholar_id: 'ADM-2026-0001',
             status: userStatus,
-            must_change_password: 0,
+            must_change_password: mustChangePassword,
             full_name: 'Admin User',
             email: 'admin@example.test',
             year_level: null,
@@ -90,6 +91,7 @@ test('archived account tokens are rejected by authentication middleware', async 
 test('active account tokens continue to authenticate', async () => {
   userStatus = 'active';
   userRole = 'admin';
+  mustChangePassword = 0;
   const response = await invoke();
 
   assert.equal(response.statusCode, 200);
@@ -97,6 +99,15 @@ test('active account tokens continue to authenticate', async () => {
   assert.equal(response.req.user.scholar_id, 'ADM-2026-0001');
   assert.equal(response.req.user.must_change_password, false);
   assert.equal(response.req.user.email, 'admin@example.test');
+});
+
+test('a string zero does not require account setup', async () => {
+  userStatus = 'active';
+  mustChangePassword = '0';
+  const response = await invoke();
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.req.user.must_change_password, false);
 });
 
 test('database role replaces the role claim in an existing token', async () => {

@@ -11,17 +11,75 @@ const http = require('http');
 const https = require('https');
 const { URL } = require('url');
 const { normalizeSubmissionValue } = require('../utils/submissionPayload');
-const { logComplianceIncident, clampCompliance, getComplianceSettings, calculateCurrentCompliance, resolveGradeScale, isGradeWithinScale, calculateGradeAverage } = require('../utils/complianceLogger');
+const { logComplianceIncident, clampCompliance, getComplianceSettings, calculateCurrentCompliance } = require('../utils/complianceLogger');
+const { validateGradeSubmission, validateInterpretationRule, resolveEducationLevel } = require('../utils/academicGrading');
+const { hasValidFileSignature } = require('../middleware/fileUploadSecurity');
 const { logAuditEvent } = require('../utils/auditLogger');
 const { canAccessScholar, logPrivacyAccess } = require('../middleware/privacyAccess');
 const { consumeCompleted, removeSession } = require('../services/resumableUploadService');
 const r2Storage = require('../services/r2StorageService');
-const {
-    predictLetterSentiment,
-} = require('../services/sentimentService');
-const { scoreLetterBodyExperimentalV3 } = require('../services/experimentalLetterBodyScoringV3');
+const { evaluateWeightedLetter } = require('../services/weightedLetterScoring');
+const { validateLetterStructure, StructuralValidationError } =
+    require('../services/letterStructuralValidation');
 const { inspectMonthlyLetterSubmission } = require('../services/monthlyLetterSubmissionGuard');
 const { buildSubmissionReviewEmail } = require('../utils/emailTemplates');
+
+const DISTILBERT_HYBRID_MIGRATION_ENABLED =
+    process.env.ENABLE_DISTILBERT_HYBRID_V1 === 'true';
+
+const fetchTrustedScholarProfile = async (scholarId) => {
+    if (!scholarId) throw new Error('Authenticated scholar identity is missing.');
+    const [rows] = await db.promise().query(
+        `SELECT scholar_id, full_name, age, year_level, course, track_strand, school
+         FROM users
+         WHERE scholar_id = ? AND role = 'scholar'
+         LIMIT 1`,
+        [scholarId]
+    );
+    if (!rows.length) {
+        const error = new Error('Invalid or missing authenticated scholar information.');
+        error.code = 'INVALID_SCHOLAR';
+        throw error;
+    }
+    return rows[0];
+};
+
+const hybridErrorResponse = (error, res) => {
+    if (error?.code === 'INVALID_SCHOLAR') {
+        return res.status(404).json({ error: error.message, code: error.code });
+    }
+    if (error instanceof StructuralValidationError) {
+        return res.status(400).json({
+            error: error.message,
+            code: error.code,
+            details: error.details,
+        });
+    }
+    if (error?.code === 'DISTILBERT_TIMEOUT') {
+        return res.status(504).json({
+            error: 'DistilBERT evaluation timed out.',
+            code: 'DISTILBERT_TIMEOUT',
+        });
+    }
+    if (error?.code === 'DISTILBERT_UNAVAILABLE'
+        || error?.code === 'DISTILBERT_INVALID_RESPONSE') {
+        return res.status(503).json({
+            error: error.code === 'DISTILBERT_INVALID_RESPONSE'
+                ? 'DistilBERT returned an invalid classification response.'
+                : 'DistilBERT evaluation is unavailable.',
+            code: error.code,
+        });
+    }
+    return null;
+};
+
+const qualityLabelForScore = (score) => {
+    const numeric = Number(score);
+    if (!Number.isFinite(numeric)) return null;
+    if (numeric >= 75) return 'Good';
+    if (numeric >= 50) return 'Needs Improvement';
+    return 'Non-Compliant';
+};
 
 const normalizeManualWorkflowStatus = (value) => {
     const normalized = String(value || '').trim().toLowerCase();
@@ -430,6 +488,24 @@ const registerFileAssets = async (scholarId, files) => {
     }
 };
 
+const cleanupPermanentFiles = async (files) => {
+    await Promise.all(files.map(async (file) => {
+        const asset = file.storageAsset || file.cloudinaryAsset;
+        try {
+            if (asset?.key) {
+                await r2Storage.deleteObject(asset.secure_url || asset.url || asset.key);
+            } else if (asset?.public_id) {
+                await cloudinary.uploader.destroy(asset.public_id, {
+                    resource_type: asset.resource_type || 'image',
+                    invalidate: true,
+                });
+            }
+        } catch (cleanupError) {
+            console.error('Failed to clean uploaded permanent file:', cleanupError.message);
+        }
+    }));
+};
+
 const getTransporter = () => {
     const host = process.env.SMTP_HOST;
     const port = process.env.SMTP_PORT;
@@ -510,6 +586,7 @@ exports.submitCompliance = async (req, res) => {
         quality_score,
         quality_status,
         media_descriptions,
+        report_date,
         submission_type, // NEW: frontend should send this explicitly ('letter' | 'report_card' | 'cor' | 'other')
     } = req.body;
 
@@ -541,6 +618,12 @@ exports.submitCompliance = async (req, res) => {
                     code: 'INVALID_MONTHLY_LETTER',
                 });
             }
+            if (!DISTILBERT_HYBRID_MIGRATION_ENABLED) {
+                return res.status(503).json({
+                    error: 'DistilBERT hybrid evaluation is staged but not enabled.',
+                    code: 'HYBRID_EVALUATION_DISABLED',
+                });
+            }
         }
 
         const stagedFiles = await Promise.all(resumableIds.map(id => consumeCompleted(id, scholar_id)));
@@ -567,9 +650,107 @@ exports.submitCompliance = async (req, res) => {
             });
         }
 
-        await uploadPermanentFiles(uploadedFiles, scholar_id);
-        await registerFileAssets(scholar_id, uploadedFiles);
-        await Promise.all(resumableIds.map(removeSession));
+        const [existingRows] = await db.promise().query(
+            `SELECT id, status, submitted_at
+             FROM submissions
+             WHERE scholar_id = ? AND submission_type = ?
+             ORDER BY submitted_at DESC
+             LIMIT 1`,
+            [scholar_id, resolvedType]
+        );
+        const latestExisting = existingRows?.[0] || null;
+        const existingIsForCurrentTask = latestExisting
+            && new Date(latestExisting.submitted_at || 0).getTime()
+                >= new Date(assignedTask.created_at || 0).getTime();
+        if (latestExisting && existingIsForCurrentTask
+            && !isDuplicateRequirementSubmissionAllowed(latestExisting.status)) {
+            return res.status(409).json({
+                error: 'You already submitted this requirement for the current task. Please wait for it to be rejected or returned for revision.',
+                requirement_type: resolvedType,
+            });
+        }
+        let authoritativeLetterEvaluation = null;
+        let authoritativeStructuralValidation = null;
+        if (resolvedType === 'letter' && DISTILBERT_HYBRID_MIGRATION_ENABLED) {
+            if (!letter_content || !String(letter_content).trim()) {
+                return res.status(400).json({
+                    error: 'Missing letter body.',
+                    code: 'INVALID_LETTER_BODY',
+                });
+            }
+
+            let captions = [];
+            if (typeof media_descriptions === 'string') {
+                try {
+                    captions = JSON.parse(media_descriptions || '[]');
+                } catch {
+                    captions = [];
+                }
+            } else if (Array.isArray(media_descriptions)) {
+                captions = media_descriptions;
+            }
+            if (!Array.isArray(captions)) captions = [];
+
+            try {
+                const trustedProfile = await fetchTrustedScholarProfile(scholar_id);
+                const reportInfo = {
+                    name,
+                    age,
+                    year,
+                    course,
+                    track_strand,
+                    school,
+                    date: req.body.report_date || service_date,
+                };
+                authoritativeStructuralValidation = validateLetterStructure({
+                    mode: 'final',
+                    body: letter_content,
+                    reportInfo,
+                    trustedProfile,
+                    files: uploadedFiles,
+                    captions,
+                    securityValidationPassed: true,
+                    pictureCount: req.body.picture_count,
+                    captionedPictureCount: req.body.captioned_picture_count,
+                });
+                authoritativeLetterEvaluation = await evaluateWeightedLetter(
+                    authoritativeStructuralValidation.evaluationInput
+                );
+            } catch (error) {
+                const handled = hybridErrorResponse(error, res);
+                if (handled) return handled;
+                console.error('[submitCompliance] Hybrid evaluation failed:', error);
+                return res.status(500).json({
+                    error: 'Letter evaluation failed.',
+                    code: 'EVALUATION_FAILED',
+                });
+            }
+        }
+
+        if (latestExisting && existingIsForCurrentTask
+            && isDuplicateRequirementSubmissionAllowed(latestExisting.status)) {
+            await new Promise((resolve, reject) => {
+                db.query(
+                    `DELETE FROM submissions
+                     WHERE scholar_id = ? AND submission_type = ?
+                       AND status IN ('rejected', 'returned', 'needs_revision', 'needs-revision')`,
+                    [scholar_id, resolvedType],
+                    (deleteErr) => deleteErr ? reject(deleteErr) : resolve()
+                );
+            });
+        }
+
+        try {
+            await uploadPermanentFiles(uploadedFiles, scholar_id);
+            await registerFileAssets(scholar_id, uploadedFiles);
+        } catch (storageError) {
+            await cleanupPermanentFiles(uploadedFiles);
+            console.error('[submitCompliance] Permanent upload failed:', storageError);
+            return res.status(500).json({
+                error: 'Upload storage failed; the submission was not created.',
+                code: 'UPLOAD_STORAGE_FAILURE',
+            });
+        }
         const reportCardPath = uploadedFiles.find(file => file.fieldname === 'report_card')?.path || null;
         const corPath = uploadedFiles.find(file => file.fieldname === 'cor')?.path || null;
         const mediaFiles = uploadedFiles.filter(file => file.fieldname === 'media');
@@ -588,12 +769,25 @@ exports.submitCompliance = async (req, res) => {
             sentiment_label: resolvedType === 'letter' ? null : normalizeSubmissionValue(sentiment_label),
             content_score: null,
             content_breakdown: null,
+            scoring_version: null,
+            rule_score: null,
+            rule_breakdown: null,
+            missing_categories: null,
+            missing_requirements: null,
+            paragraph_results: null,
+            requirements_complete: null,
+            evaluation_authority: null,
+            evaluation_breakdown: null,
             quality_label: null,
             report_card_path: normalizeSubmissionValue(reportCardPath),
             cor_path: normalizeSubmissionValue(corPath),
             service_activity: normalizeSubmissionValue(service_activity),
             service_hours: normalizeSubmissionValue(service_hours),
-            service_date: normalizeSubmissionValue(service_date),
+            service_date: normalizeSubmissionValue(
+                resolvedType === 'letter'
+                    ? (report_date || service_date)
+                    : service_date
+            ),
             // quality_score/quality_status are only meaningful for 'letter' type
             quality_score: resolvedType === 'letter' ? normalizeSubmissionValue(quality_score) : null,
             quality_status: resolvedType === 'letter' ? normalizeQualityStatus(normalizeSubmissionValue(quality_status)) : null,
@@ -601,90 +795,31 @@ exports.submitCompliance = async (req, res) => {
 
         let contentPrediction = null;
         if (resolvedType === 'letter' && normalizedPayload.letter_content) {
-            const v3Evaluation = scoreLetterBodyExperimentalV3(normalizedPayload.letter_content);
-            const v3Categories = Object.fromEntries(
-                Object.entries(v3Evaluation.categories).map(([label, category]) => [label, category.score])
-            );
-            const v3Percentage = Math.round((v3Evaluation.totalScore / v3Evaluation.maxTotalScore) * 100);
-            normalizedPayload.content_score = normalizeSubmissionValue(v3Percentage);
-            normalizedPayload.quality_label = normalizeSubmissionValue(
-                v3Percentage >= 75 ? 'Good' : v3Percentage >= 50 ? 'Needs Improvement' : 'Non-Compliant',
-            );
-            normalizedPayload.content_breakdown = normalizeSubmissionValue(JSON.stringify({
-                method: 'rule_based_v3',
-                evaluation_method: v3Evaluation.evaluationMethod,
-                body_score: v3Evaluation.totalScore,
-                max_score: v3Evaluation.maxTotalScore,
-                category_score: v3Evaluation.totalScore,
-                category_max_score: v3Evaluation.maxTotalScore,
-                percentage: v3Percentage,
-                categories: v3Categories,
-                criteria: Object.entries(v3Evaluation.categories).map(([label, category]) => ({
-                    key: label,
-                    label,
-                    score: category.score,
-                    max: 15,
-                })),
-                v3: v3Evaluation,
-            }));
-
-            const classification = await predictLetterSentiment(normalizedPayload.letter_content);
-            contentPrediction = classification;
-            if (classification) {
-                normalizedPayload.sentiment_score = normalizeSubmissionValue(classification.sentiment_score);
-                normalizedPayload.sentiment_label = normalizeSubmissionValue(classification.sentiment.label);
-                const breakdown = JSON.parse(normalizedPayload.content_breakdown);
-                breakdown.primary_classification = classification;
-                normalizedPayload.content_breakdown = normalizeSubmissionValue(JSON.stringify(breakdown));
-            }
-        }
-
-        // Rule: one active submission per requirement type at a time.
-        // Scholars may only submit the same requirement again after the earlier
-        // version was rejected/returned for revision. Other pages should not be
-        // accepted as a second valid submission.
-        const existingSubmissionSql = `
-            SELECT id, status, submitted_at
-            FROM submissions
-            WHERE scholar_id = ? AND submission_type = ?
-            ORDER BY submitted_at DESC
-            LIMIT 1
-        `;
-
-        db.query(existingSubmissionSql, [scholar_id, resolvedType], (existingErr, existingRows) => {
-            if (existingErr) {
-                console.error('Error checking existing submission:', existingErr);
-                return res.status(500).json({ error: 'Error checking requirement submission status' });
-            }
-
-            const latestExisting = existingRows && existingRows[0];
-            const existingIsForCurrentTask = latestExisting
-                && new Date(latestExisting.submitted_at || 0).getTime() >= new Date(assignedTask.created_at || 0).getTime();
-            if (latestExisting && existingIsForCurrentTask && !isDuplicateRequirementSubmissionAllowed(latestExisting.status)) {
-                return res.status(409).json({
-                    error: 'You already submitted this requirement for the current task. Please wait for it to be rejected or returned for revision.',
-                    requirement_type: resolvedType,
+            if (authoritativeLetterEvaluation) {
+                const evaluation = authoritativeLetterEvaluation;
+                normalizedPayload.scoring_version = 'distilbert_weighted_v1';
+                normalizedPayload.evaluation_authority = 'authoritative';
+                normalizedPayload.content_score = Number(evaluation.content_score);
+                normalizedPayload.rule_score = Number(evaluation.rule_score);
+                normalizedPayload.quality_score = Number(evaluation.overall_score);
+                normalizedPayload.quality_status = normalizeQualityStatus(
+                    normalizeSubmissionValue(req.body.quality_status)
+                );
+                normalizedPayload.quality_status = null;
+                normalizedPayload.quality_label = qualityLabelForScore(evaluation.overall_score);
+                normalizedPayload.content_breakdown = JSON.stringify(evaluation.content_breakdown);
+                normalizedPayload.rule_breakdown = JSON.stringify(evaluation.rule_breakdown);
+                normalizedPayload.missing_categories = JSON.stringify(evaluation.missing_categories);
+                normalizedPayload.missing_requirements = JSON.stringify(evaluation.missing_requirements);
+                normalizedPayload.paragraph_results = JSON.stringify(evaluation.paragraph_results);
+                normalizedPayload.requirements_complete = evaluation.requirements_complete ? 1 : 0;
+                normalizedPayload.evaluation_breakdown = JSON.stringify({
+                    ...evaluation,
+                    evaluation_authority: 'authoritative',
+                    validation_findings: authoritativeStructuralValidation?.findings || null,
                 });
             }
-
-            if (latestExisting && existingIsForCurrentTask && isDuplicateRequirementSubmissionAllowed(latestExisting.status)) {
-                db.query(
-                    `DELETE FROM submissions
-                     WHERE scholar_id = ? AND submission_type = ? AND status IN ('rejected', 'returned', 'needs_revision', 'needs-revision')`,
-                    [scholar_id, resolvedType],
-                    (deleteErr) => {
-                        if (deleteErr) {
-                            console.error('Error clearing rejected requirement before resubmission:', deleteErr);
-                            return res.status(500).json({ error: 'Unable to replace the rejected requirement submission.' });
-                        }
-                        continueSubmissionInsert();
-                    }
-                );
-                return;
-            }
-
-            continueSubmissionInsert();
-        });
+        }
 
         const continueSubmissionInsert = () => {
             // FIX: every new submission (including a resubmit after rejection) must
@@ -697,10 +832,12 @@ exports.submitCompliance = async (req, res) => {
             const sql = `
                 INSERT INTO submissions (
                     scholar_id, submission_type, letter_content, sentiment_score, sentiment_label,
-                    content_score, content_breakdown, quality_label,
+                    content_score, content_breakdown, scoring_version, rule_score, rule_breakdown,
+                    missing_categories, missing_requirements, paragraph_results, requirements_complete,
+                    evaluation_authority, evaluation_breakdown, quality_label,
                     report_card_path, cor_path, service_activity, service_hours,
                     service_date, quality_score, quality_status, status, officer_comment, needs_followup
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `;
 
             db.query(sql, [
@@ -711,6 +848,15 @@ exports.submitCompliance = async (req, res) => {
                 normalizedPayload.sentiment_label,
                 normalizedPayload.content_score,
                 normalizedPayload.content_breakdown,
+                normalizedPayload.scoring_version,
+                normalizedPayload.rule_score,
+                normalizedPayload.rule_breakdown,
+                normalizedPayload.missing_categories,
+                normalizedPayload.missing_requirements,
+                normalizedPayload.paragraph_results,
+                normalizedPayload.requirements_complete,
+                normalizedPayload.evaluation_authority,
+                normalizedPayload.evaluation_breakdown,
                 normalizedPayload.quality_label,
                 normalizedPayload.report_card_path,
                 normalizedPayload.cor_path,
@@ -725,17 +871,23 @@ exports.submitCompliance = async (req, res) => {
             ], (err, result) => {
                     if (err) {
                         console.error('DB error saving submission:', err);
+                        cleanupPermanentFiles(uploadedFiles).catch(() => {});
                         return res.status(500).json({ error: 'Error saving submission' });
                     }
 
                 const submissionId = result.insertId;
+                    Promise.all(resumableIds.map(removeSession)).catch((cleanupError) => {
+                        console.error('Failed to clear resumable upload sessions:', cleanupError);
+                    });
 
                 registerRetentionDocuments(scholar_id, submissionId, uploadedFiles, {
                     report_card: 'grades',
                     cor: 'COR',
                 });
 
-                if (resolvedType === 'letter' && (normalizedPayload.name || normalizedPayload.year || normalizedPayload.course || normalizedPayload.track_strand || normalizedPayload.school)) {
+                if (resolvedType === 'letter'
+                    && !authoritativeLetterEvaluation
+                    && (normalizedPayload.name || normalizedPayload.year || normalizedPayload.course || normalizedPayload.track_strand || normalizedPayload.school)) {
                     const setClauses = [];
                     const params = [];
 
@@ -785,7 +937,17 @@ exports.submitCompliance = async (req, res) => {
                     }
                 });
 
-                const descriptions = JSON.parse(media_descriptions || '[]');
+                let descriptions = [];
+                if (typeof media_descriptions === 'string') {
+                    try {
+                        descriptions = JSON.parse(media_descriptions || '[]');
+                    } catch {
+                        descriptions = [];
+                    }
+                } else if (Array.isArray(media_descriptions)) {
+                    descriptions = media_descriptions;
+                }
+                if (!Array.isArray(descriptions)) descriptions = [];
 
                 let pdfWillBeGeneratedAfterMedia = false;
                 if (mediaFiles.length > 0) {
@@ -793,7 +955,14 @@ exports.submitCompliance = async (req, res) => {
                         .map((file, idx) => {
                             const mediaPath = file?.path || null;
                             if (!mediaPath) return null;
-                            return [submissionId, mediaPath, descriptions[idx] || ''];
+                            const associated = descriptions.find(item =>
+                                item && typeof item === 'object'
+                                && (item.fileId === file.resumableId || item.mediaId === file.resumableId)
+                            );
+                            const description = associated
+                                ? (associated.description ?? associated.caption ?? '')
+                                : (typeof descriptions[idx] === 'string' ? descriptions[idx] : '');
+                            return [submissionId, mediaPath, description];
                         })
                         .filter(Boolean);
 
@@ -851,17 +1020,37 @@ exports.submitCompliance = async (req, res) => {
                     submission_type: resolvedType,
                     quality_score: normalizedPayload.quality_score,
                     quality_status: normalizedPayload.quality_status,
+                    ...(authoritativeLetterEvaluation
+                        ? {
+                            evaluation: {
+                                ...authoritativeLetterEvaluation,
+                                evaluation_authority: 'authoritative',
+                                validation_findings: authoritativeStructuralValidation?.findings || null,
+                            },
+                        }
+                        : {}),
                 });
             });
         };
+        continueSubmissionInsert();
     } catch (err) {
         console.error('Submit error:', err);
         res.status(500).json({ error: 'Server error' });
     }
 };
 
-// Score the letter body with V3 rules; classify sentiment with TF-IDF + Logistic Regression.
 exports.predictLetterScore = async (req, res) => {
+    if (!DISTILBERT_HYBRID_MIGRATION_ENABLED) {
+        return res.status(503).json({
+            error: 'DistilBERT hybrid evaluation is staged but not enabled.',
+            code: 'HYBRID_EVALUATION_DISABLED',
+        });
+    }
+
+    if (!req.user?.scholar_id) {
+        return res.status(401).json({ error: 'Authenticated scholar identity is required.', code: 'INVALID_SCHOLAR' });
+    }
+
     const rawLetter = typeof req.body?.letter_content === 'string'
         ? req.body.letter_content
         : typeof req.body?.letter_text === 'string'
@@ -869,7 +1058,7 @@ exports.predictLetterScore = async (req, res) => {
             : '';
 
     if (!rawLetter || !rawLetter.trim()) {
-        return res.status(400).json({ error: 'Missing letter content' });
+        return res.status(400).json({ error: 'Missing letter body.', code: 'INVALID_LETTER_BODY' });
     }
 
     const letterGuard = inspectMonthlyLetterSubmission(rawLetter);
@@ -877,37 +1066,49 @@ exports.predictLetterScore = async (req, res) => {
         return res.json({
             flagged: true,
             flag_reason: letterGuard.reason,
+            code: 'INVALID_MONTHLY_LETTER',
         });
     }
 
-    const v3Evaluation = scoreLetterBodyExperimentalV3(rawLetter);
-    const v3Categories = Object.fromEntries(
-        Object.entries(v3Evaluation.categories).map(([label, category]) => [label, category.score])
-    );
-    const v3Percentage = Math.round((v3Evaluation.totalScore / v3Evaluation.maxTotalScore) * 100);
-    const classification = await predictLetterSentiment(rawLetter);
+    try {
+        const trustedProfile = await fetchTrustedScholarProfile(req.user.scholar_id);
+        const reportInfo = {
+            name: req.body?.name,
+            age: req.body?.age,
+            year: req.body?.year,
+            course: req.body?.course,
+            track_strand: req.body?.track_strand,
+            school: req.body?.school,
+            date: req.body?.report_date || req.body?.service_date || req.body?.date,
+        };
+        const structural = validateLetterStructure({
+            mode: 'preview',
+            body: rawLetter,
+            reportInfo,
+            trustedProfile,
+            mediaDescriptors: Array.isArray(req.body?.media_descriptors)
+                ? req.body.media_descriptors
+                : [],
+            pictureCount: req.body?.picture_count,
+            captionedPictureCount: req.body?.captioned_picture_count,
+        });
 
-    return res.json({
-        score: v3Percentage,
-        body_score: v3Evaluation.totalScore,
-        max_score: v3Evaluation.maxTotalScore,
-        category_score: v3Evaluation.totalScore,
-        category_max_score: v3Evaluation.maxTotalScore,
-        percentage: v3Percentage,
-        categories: v3Categories,
-        breakdown: Object.entries(v3Evaluation.categories).map(([label, category]) => ({
-            key: label,
-            label,
-            score: category.score,
-            max: 15,
-        })),
-        v3: v3Evaluation,
-        sentiment: classification?.sentiment_score ?? null,
-        sentiment_label: classification?.sentiment.label ?? null,
-        classification: classification ? 'tfidf_logistic_regression' : null,
-        source: classification ? 'rule_based_v3_tfidf' : 'rule_based_v3',
-        fallback: !classification,
-    });
+        const evaluation = await evaluateWeightedLetter(structural.evaluationInput);
+        return res.json({
+            ...evaluation,
+            evaluation_authority: 'provisional',
+            evaluation_authority_label: 'preview',
+            validation_findings: structural.findings,
+        });
+    } catch (error) {
+        const handled = hybridErrorResponse(error, res);
+        if (handled) return handled;
+        console.error('[predictLetterScore] Hybrid evaluation failed:', error);
+        return res.status(500).json({
+            error: 'Letter evaluation failed.',
+            code: 'EVALUATION_FAILED',
+        });
+    }
 };
 
 // PREVIEW / PROXY A REGISTERED FILE
@@ -1282,6 +1483,17 @@ exports.getScholarSubmissions = (req, res) => {
                     school: row.school,
                     quality_score: row.quality_score,
                     quality_status: row.quality_status,
+                    scoring_version: row.scoring_version,
+                    rule_score: row.rule_score,
+                    content_score: row.content_score,
+                    rule_breakdown: row.rule_breakdown,
+                    content_breakdown: row.content_breakdown,
+                    missing_categories: row.missing_categories,
+                    missing_requirements: row.missing_requirements,
+                    paragraph_results: row.paragraph_results,
+                    requirements_complete: row.requirements_complete,
+                    evaluation_authority: row.evaluation_authority,
+                    evaluation_breakdown: row.evaluation_breakdown,
                     status: row.status,
                     finalized_at: row.finalized_at,
                     export_available_at: row.export_available_at,
@@ -1317,6 +1529,14 @@ exports.getScholarSubmissions = (req, res) => {
                         year_level: row.year_level,
                         semester: row.semester,
                         academic_year: row.academic_year,
+                        grade_scale: row.grade_scale || 'k12',
+                        education_level: row.education_level || null,
+                        grading_system_type: row.grading_system_type || null,
+                        grade_direction: row.grade_direction || (row.grade_scale === 'college' ? 'lower_is_better' : 'higher_is_better'),
+                        grade_scale_min: row.grade_scale_min == null ? (row.grade_scale === 'college' ? 1 : 0) : Number(row.grade_scale_min),
+                        grade_scale_max: row.grade_scale_max == null ? (row.grade_scale === 'college' ? 5 : 100) : Number(row.grade_scale_max),
+                        original_average: row.original_average == null ? null : Number(row.original_average),
+                        grade_interpretation: row.grade_interpretation || null,
                         proof_path: row.proof_path,
                         submitted_at: row.created_at,
                         subjects: [],
@@ -1331,18 +1551,30 @@ exports.getScholarSubmissions = (req, res) => {
                     units: row.units,
                     grade: parseFloat(row.grade),
                 });
-                semMap[key].total_units += row.units;
-                semMap[key].weighted_sum += row.units * parseFloat(row.grade);
+                const usesUnits = row.education_level
+                    ? row.education_level === 'college'
+                    : row.grade_scale === 'college';
+                const units = usesUnits ? Number(row.units) || 0 : 1;
+                semMap[key].total_units += units;
+                semMap[key].weighted_sum += units * parseFloat(row.grade);
+                if (semMap[key].original_average == null && row.original_average != null) {
+                    semMap[key].original_average = Number(row.original_average);
+                }
+                if (!semMap[key].grade_interpretation && row.grade_interpretation) {
+                    semMap[key].grade_interpretation = row.grade_interpretation;
+                }
             });
 
             Object.values(semMap).forEach(sem => {
+                const average = sem.original_average ?? (sem.total_units > 0 ? sem.weighted_sum / sem.total_units : null);
+                const legacyStatus = !sem.grading_system_type && average !== null
+                    ? ((sem.grade_scale === 'college' ? average <= 3.00 : average >= 75) ? 'passed' : 'failed')
+                    : null;
                 const bucket = ensureScholar(sem.scholar_id, sem.full_name, sem.year_level);
                 bucket.grades.push({
                     ...sem,
-                    gwa: sem.total_units > 0 ? parseFloat((sem.weighted_sum / sem.total_units).toFixed(2)) : null,
-                    academic_status: sem.total_units > 0
-                        ? (sem.weighted_sum / sem.total_units) <= 3.00 ? 'passed' : 'failed'
-                        : 'pending',
+                    gwa: average === null ? null : parseFloat(average.toFixed(2)),
+                    academic_status: legacyStatus,
                 });
             });
 
@@ -1644,7 +1876,9 @@ exports.getGrades = (req, res) => {
     }
 
     const sql = `
-        SELECT id, semester, academic_year, subject_name, units, grade, grade_scale, proof_path, created_at,
+        SELECT id, semester, academic_year, subject_name, units, grade, grade_scale,
+               education_level, grading_system_type, grade_direction, grade_scale_min, grade_scale_max,
+               original_average, grade_interpretation, proof_path, created_at,
                verification_status AS status, officer_comment AS staff_comment
         FROM grades
         WHERE scholar_id = ?
@@ -1662,6 +1896,13 @@ exports.getGrades = (req, res) => {
                     semester: row.semester,
                     academic_year: row.academic_year,
                     grade_scale: row.grade_scale || 'k12',
+                    education_level: row.education_level || null,
+                    grading_system_type: row.grading_system_type || null,
+                    grade_direction: row.grade_direction || (row.grade_scale === 'college' ? 'lower_is_better' : 'higher_is_better'),
+                    grade_scale_min: row.grade_scale_min == null ? (row.grade_scale === 'college' ? 1 : 0) : Number(row.grade_scale_min),
+                    grade_scale_max: row.grade_scale_max == null ? (row.grade_scale === 'college' ? 5 : 100) : Number(row.grade_scale_max),
+                    original_average: row.original_average == null ? null : Number(row.original_average),
+                    grade_interpretation: row.grade_interpretation || null,
                     subjects: [],
                     total_units: 0,
                     weighted_sum: 0,
@@ -1679,25 +1920,32 @@ exports.getGrades = (req, res) => {
                 units: row.units,
                 grade: parseFloat(row.grade),
             });
-            const units = semMap[key].grade_scale === 'college' ? Number(row.units) || 0 : 1;
+            const units = (row.education_level ? row.education_level === 'college' : semMap[key].grade_scale === 'college')
+                ? Number(row.units) || 0
+                : 1;
             const grade = Number(row.grade);
             semMap[key].total_units += units;
             semMap[key].weighted_sum += units * grade;
+            if (semMap[key].original_average == null && row.original_average != null) {
+                semMap[key].original_average = Number(row.original_average);
+            }
+            if (!semMap[key].grade_interpretation && row.grade_interpretation) {
+                semMap[key].grade_interpretation = row.grade_interpretation;
+            }
         });
 
-        const semesters = Object.values(semMap).map(sem => ({
-            ...sem,
-            gwa: sem.total_units > 0 ? parseFloat((sem.weighted_sum / sem.total_units).toFixed(2)) : null,
-            // `status` here stays the ACADEMIC status (passed/failed based on GWA) -
-            // unchanged meaning from before, kept for backward compatibility with the UI.
-            status: sem.total_units > 0
-                ? ((sem.grade_scale === 'college'
-                    ? (sem.weighted_sum / sem.total_units) <= 3.00
-                    : (sem.weighted_sum / sem.total_units) >= 75) ? 'passed' : 'failed')
-                : 'pending',
-            // Only a REJECTED semester unlocks for resubmission. Pending/approved stay locked.
-            locked: sem.review_status !== 'rejected',
-        }));
+        const semesters = Object.values(semMap).map(sem => {
+            const average = sem.original_average ?? (sem.total_units > 0 ? sem.weighted_sum / sem.total_units : null);
+            const isLegacyScale = !sem.grading_system_type;
+            return {
+                ...sem,
+                gwa: average === null ? null : parseFloat(average.toFixed(2)),
+                status: !isLegacyScale || average === null
+                    ? null
+                    : ((sem.grade_scale === 'college' ? average <= 3.00 : average >= 75) ? 'passed' : 'failed'),
+                locked: sem.review_status !== 'rejected',
+            };
+        });
 
         res.json(semesters);
     });
@@ -1744,170 +1992,167 @@ exports.checkGradesLocked = (req, res) => {
 // with a fresh 'pending' status.
 // scholar_id comes from the verified JWT (req.user), never trusted from the body.
 // req.file is validated in memory before its buffer is stored in Cloudinary.
-exports.submitGrades = (req, res) => {
-    const scholar_id = req.user.scholar_id;
-    const { semester, academic_year } = req.body;
+exports.submitGrades = async (req, res) => {
+    const scholarId = req.user.scholar_id;
+    const { semester, academic_year } = req.body || {};
     let subjects;
     try {
-        subjects = JSON.parse(req.body.subjects || '[]');
-    } catch (e) {
+        subjects = typeof req.body.subjects === 'string'
+            ? JSON.parse(req.body.subjects)
+            : req.body.subjects;
+    } catch {
         return res.status(400).json({ error: 'Invalid subjects data' });
     }
 
-    if (!scholar_id || !semester || !academic_year || !Array.isArray(subjects) || subjects.length === 0) {
-        return res.status(400).json({ error: 'Missing required fields or empty subjects list' });
+    const educationLevel = req.body.education_level || resolveEducationLevel(req.user.year_level);
+    const defaultSystem = educationLevel === 'college' ? 'numerical' : 'percentage';
+    const gradingSystem = req.body.grading_system_type || defaultSystem;
+    const gradeDirection = req.body.grade_direction
+        || (gradingSystem === 'numerical' ? 'lower_is_better' : 'higher_is_better');
+    const validation = validateGradeSubmission({
+        educationLevel,
+        gradingSystem,
+        gradeDirection,
+        gradeScaleMin: req.body.grade_scale_min,
+        gradeScaleMax: req.body.grade_scale_max,
+        subjects,
+    });
+    if (validation.error) return res.status(400).json({ error: validation.error });
+    if (!scholarId || !semester || !academic_year) {
+        return res.status(400).json({ error: 'Scholar, semester, and academic year are required.' });
     }
 
-    if (!req.file) {
-        return res.status(400).json({ error: 'A photo of your Report Card / Grade Sheet is required as proof.' });
+    const proofFile = req.file;
+    const allowedProofTypes = new Map([
+        ['.jpg', 'image/jpeg'],
+        ['.jpeg', 'image/jpeg'],
+        ['.png', 'image/png'],
+        ['.pdf', 'application/pdf'],
+    ]);
+    const extension = path.extname(proofFile?.originalname || '').toLowerCase();
+    if (
+        !proofFile
+        || !allowedProofTypes.has(extension)
+        || allowedProofTypes.get(extension) !== proofFile.mimetype
+        || !Buffer.isBuffer(proofFile.buffer)
+        || proofFile.buffer.length > 10 * 1024 * 1024
+        || !hasValidFileSignature(proofFile)
+    ) {
+        return res.status(400).json({ error: 'Upload a valid PDF, JPG, or PNG report card (10 MB maximum).' });
     }
 
-    for (const subject of subjects) {
-        if (!subject.subject_name || subject.grade === undefined) {
-            return res.status(400).json({ error: 'Each subject needs a subject name and grade' });
+    try {
+        const assignedTask = await findLatestAssignedTask(scholarId, 'report_card');
+        if (!assignedTask) {
+            return res.status(409).json({ error: 'You cannot submit grades because there is no active Report Card task assigned by the administrator yet.' });
         }
-        if (!Number.isFinite(Number(subject.grade))) {
-            return res.status(400).json({ error: `Invalid grade for ${subject.subject_name}` });
+        if (Number(assignedTask.deadline_passed) === 1) {
+            return res.status(409).json({ error: 'The deadline for this task has passed. Submissions are closed.' });
         }
-    }
 
-    findLatestAssignedTask(scholar_id, 'report_card')
-        .then((assignedTask) => {
-            if (!assignedTask) {
-                throw Object.assign(new Error('You cannot submit grades because there is no active Report Card task assigned by the administrator yet.'), { statusCode: 409 });
-            }
-            if (Number(assignedTask.deadline_passed) === 1) {
-                throw Object.assign(new Error('The deadline for this task has passed. Submissions are closed.'), { statusCode: 409 });
-            }
-            return uploadFileToConfiguredStorage(req.file, scholar_id).then((asset) => ({ asset, assignedTask }));
-        })
-        .then(async ({ asset, assignedTask }) => {
-            req.file.path = asset.secure_url || asset.url;
-            req.file.storageAsset = asset;
-            await registerFileAssets(scholar_id, [req.file]);
-            return saveGradesWithProofPath(req, res, scholar_id, semester, academic_year, subjects, req.file.path, assignedTask);
-        })
-        .catch((uploadError) => {
-            console.error('Grade proof upload error:', uploadError);
-            res.status(uploadError.statusCode || 502).json({ error: uploadError.message || 'Could not securely store the uploaded proof file' });
-        });
+        const [existingRows] = await db.promise().query(
+            `SELECT verification_status AS status, created_at
+             FROM grades WHERE scholar_id = ? AND semester = ? AND academic_year = ?
+             ORDER BY created_at DESC LIMIT 1`,
+            [scholarId, semester, academic_year]
+        );
+        const existing = existingRows[0] || null;
+        const existingIsForCurrentTask = existing?.created_at
+            && new Date(existing.created_at).getTime() >= new Date(assignedTask.created_at || 0).getTime();
+        if (existing?.status && existingIsForCurrentTask && existing.status !== 'rejected') {
+            return res.status(409).json({
+                error: `You have already submitted grades for ${semester} AY ${academic_year}. This semester is locked.`,
+            });
+        }
 
-};
+        const [rules] = await db.promise().query(
+            `SELECT interpretation FROM grade_interpretation_rules
+             WHERE education_level = ? AND grading_system_type = ? AND grade_direction = ?
+               AND min_grade <= ? AND max_grade >= ?
+             ORDER BY (max_grade - min_grade) ASC LIMIT 1`,
+            [
+                validation.value.educationLevel,
+                validation.value.gradingSystem,
+                validation.value.gradeDirection,
+                validation.value.originalAverage,
+                validation.value.originalAverage,
+            ]
+        );
+        const interpretation = rules[0]?.interpretation || null;
+        const asset = await uploadFileToConfiguredStorage(proofFile, scholarId);
+        const proofPath = asset.secure_url || asset.url;
+        proofFile.path = proofPath;
+        proofFile.storageAsset = asset;
+        await registerFileAssets(scholarId, [proofFile]);
 
-const saveGradesWithProofPath = (req, res, scholar_id, semester, academic_year, subjects, proofPath, assignedTask) => {
-
-    db.query(
-        'SELECT year_level, verification_status AS status, g.created_at FROM users u LEFT JOIN grades g ON g.scholar_id = u.scholar_id AND g.semester = ? AND g.academic_year = ? WHERE u.scholar_id = ? ORDER BY g.created_at DESC LIMIT 1',
-        [semester, academic_year, scholar_id],
-        (userErr, userRows) => {
-            if (userErr) {
-                return res.status(500).json({ error: 'Error resolving scholar scale' });
-            }
-
-            const yearLevel = userRows?.[0]?.year_level || '';
-            const gradeScale = resolveGradeScale(yearLevel);
-
-            for (const subj of subjects) {
-                if (!subj.subject_name || subj.grade === undefined) {
-                    return res.status(400).json({ error: 'Each subject needs a subject name and grade' });
-                }
-                const g = parseFloat(subj.grade);
-                const validForScale = isGradeWithinScale(gradeScale, g);
-
-                if (!validForScale) {
-                    return res.status(400).json({
-                        error: gradeScale === 'college'
-                            ? `Invalid grade for ${subj.subject_name}. Must be 1.00-5.00.`
-                            : `Invalid grade for ${subj.subject_name}. Must be 0-100 for K-12.`,
-                    });
-                }
-                if (gradeScale === 'college' && (!Number.isFinite(Number(subj.units)) || Number(subj.units) <= 0)) {
-                    return res.status(400).json({ error: `Invalid units for ${subj.subject_name}` });
-                }
-            }
-
-            const existingStatus = userRows?.[0]?.status || null;
-            const existingIsForCurrentTask = userRows?.[0]?.created_at
-                && new Date(userRows[0].created_at).getTime() >= new Date(assignedTask.created_at || 0).getTime();
-
-            if (existingStatus && existingIsForCurrentTask && existingStatus !== 'rejected') {
-                return res.status(409).json({
-                    error: `You have already submitted grades for ${semester} AY ${academic_year}. This semester is locked.`,
-                });
-            }
-
-            const insertRows = () => {
-                const values = subjects.map(s => [
-                    scholar_id, semester, academic_year, s.subject_name,
-                    gradeScale === 'college' ? parseFloat(s.units) : 1,
-                    parseFloat(s.grade), gradeScale, proofPath, 'pending',
-                ]);
-
-                const insertSql = `
-                    INSERT INTO grades (scholar_id, semester, academic_year, subject_name, units, grade, grade_scale, proof_path, verification_status)
-                    VALUES ?
-                `;
-
-                db.query(insertSql, [values], (insertErr) => {
-                    if (insertErr) {
-                        return res.status(500).json({ error: 'Error saving grades' });
+        const persistRows = () => {
+            const values = validation.value.subjects.map(subject => [
+                scholarId,
+                semester,
+                academic_year,
+                subject.subject_name,
+                validation.value.educationLevel === 'college' ? subject.units : 1,
+                subject.grade,
+                validation.value.legacyGradeScale,
+                validation.value.educationLevel,
+                validation.value.gradingSystem,
+                validation.value.gradeDirection,
+                validation.value.gradeScaleMin,
+                validation.value.gradeScaleMax,
+                validation.value.originalAverage,
+                interpretation,
+                proofPath,
+                'pending',
+            ]);
+            db.query(
+                `INSERT INTO grades (
+                    scholar_id, semester, academic_year, subject_name, units, grade, grade_scale,
+                    education_level, grading_system_type, grade_direction, grade_scale_min, grade_scale_max,
+                    original_average, grade_interpretation, proof_path, verification_status
+                 ) VALUES ?`,
+                [values],
+                (insertError) => {
+                    if (insertError) {
+                        console.error('Failed to store submitted grades:', insertError);
+                        return res.status(500).json({ error: 'Error saving grades.' });
                     }
-
-                    getComplianceSettings((settingsErr, settings) => {
-                        if (!settingsErr && settings) {
-                            const failingPredicate = (subjectGrade) => {
-                                const grade = parseFloat(subjectGrade);
-                                if (Number.isNaN(grade)) return false;
-                                if (gradeScale === 'college') return grade > 3.00;
-                                return grade < 75;
-                            };
-
-                            const failingSubjects = subjects.filter(s => failingPredicate(s.grade));
-                            if (failingSubjects.length > 0) {
-                                const points = failingSubjects.length * (settings.quality_drop_deduction ?? 4);
-                                calculateCurrentCompliance(scholar_id, (calcErr, currentCompliance) => {
-                                    if (!calcErr && typeof currentCompliance === 'number') {
-                                        logComplianceIncident(
-                                            scholar_id,
-                                            'failing_grade_submitted',
-                                            points,
-                                            currentCompliance,
-                                            clampCompliance(currentCompliance - points),
-                                            `Submitted ${failingSubjects.length} failing grade row(s) for ${semester} ${academic_year}.`
-                                        );
-                                    }
-                                });
-                            }
-                        }
-                    });
-
-                    const calculatedAverage = calculateGradeAverage(subjects, gradeScale);
-                    const gwa = calculatedAverage === null ? null : parseFloat(calculatedAverage.toFixed(2));
-
-                    res.status(201).json({
+                    return res.status(201).json({
                         message: 'Grades submitted successfully and locked for this semester.',
-                        semester, academic_year, gwa,
-                        status: gwa !== null
-                            ? (gradeScale === 'college' ? (gwa <= 3.00 ? 'passed' : 'failed') : (gwa >= 75 ? 'passed' : 'failed'))
-                            : 'pending',
+                        semester,
+                        academic_year,
+                        education_level: validation.value.educationLevel,
+                        grading_system_type: validation.value.gradingSystem,
+                        grade_direction: validation.value.gradeDirection,
+                        grade_scale_min: validation.value.gradeScaleMin,
+                        grade_scale_max: validation.value.gradeScaleMax,
+                        original_average: validation.value.originalAverage,
+                        total_units: validation.value.educationLevel === 'college' ? validation.value.totalUnits : null,
+                        grade_interpretation: interpretation,
+                        status: 'pending',
                     });
-                });
-            };
+                }
+            );
+        };
 
-            if (existingStatus === 'rejected' || (existingStatus && !existingIsForCurrentTask)) {
-                db.query(
-                    'DELETE FROM grades WHERE scholar_id = ? AND semester = ? AND academic_year = ?',
-                    [scholar_id, semester, academic_year],
-                    (delErr) => {
-                        if (delErr) return res.status(500).json({ error: 'Error clearing previous rejected submission' });
-                        insertRows();
-                    }
-                );
-            } else {
-                insertRows();
+        const clearPreviousRows = existing?.status === 'rejected' || (existing?.status && !existingIsForCurrentTask);
+        if (!clearPreviousRows) return persistRows();
+        db.query(
+            'DELETE FROM grades WHERE scholar_id = ? AND semester = ? AND academic_year = ?',
+            [scholarId, semester, academic_year],
+            (deleteError) => {
+                if (deleteError) {
+                    console.error('Failed to clear previous rejected grade submission:', deleteError);
+                    return res.status(500).json({ error: 'Error clearing previous rejected submission.' });
+                }
+                return persistRows();
             }
-        }
-    );
+        );
+    } catch (error) {
+        console.error('Grade proof upload or persistence failed:', error);
+        return res.status(error.statusCode || 502).json({
+            error: error.message || 'Could not securely store the uploaded proof file.',
+        });
+    }
 };
 
 // APPROVE / REJECT AN ENTIRE SEMESTER'S GRADES SUBMISSION (Officer)
@@ -1991,6 +2236,106 @@ exports.reviewGrades = (req, res) => {
     });
 };
 
+exports.getGradeInterpretationRules = async (req, res) => {
+    try {
+        const [rules] = await db.promise().query(
+            `SELECT id, education_level, grading_system_type, grade_direction,
+                    min_grade, max_grade, interpretation, created_at
+             FROM grade_interpretation_rules
+             ORDER BY education_level, grading_system_type, grade_direction, min_grade`
+        );
+        return res.json(rules);
+    } catch (error) {
+        console.error('Failed to load grade interpretation rules:', error);
+        return res.status(500).json({ error: 'Unable to load grade interpretation rules.' });
+    }
+};
+
+exports.createGradeInterpretationRule = async (req, res) => {
+    const rule = validateInterpretationRule(req.body);
+    if (!rule) return res.status(400).json({ error: 'Provide a valid grading scale and interpretation rule.' });
+    const fixedRange = {
+        percentage: [0, 100],
+        numerical: [1, 5],
+        gpa: [0, 4],
+    }[rule.grading_system_type];
+    if (fixedRange && (rule.min_grade < fixedRange[0] || rule.max_grade > fixedRange[1])) {
+        return res.status(400).json({ error: 'Interpretation thresholds must stay within the selected grading system range.' });
+    }
+    if (['percentage', 'gpa'].includes(rule.grading_system_type) && rule.grade_direction !== 'higher_is_better') {
+        return res.status(400).json({ error: 'Percentage and GPA interpretation rules must use Higher is Better.' });
+    }
+
+    try {
+        const [overlaps] = await db.promise().query(
+            `SELECT id FROM grade_interpretation_rules
+             WHERE education_level = ? AND grading_system_type = ? AND grade_direction = ?
+               AND min_grade <= ? AND max_grade >= ?
+             LIMIT 1`,
+            [
+                rule.education_level,
+                rule.grading_system_type,
+                rule.grade_direction,
+                rule.max_grade,
+                rule.min_grade,
+            ]
+        );
+        if (overlaps.length) return res.status(409).json({ error: 'Interpretation ranges for this grading system cannot overlap.' });
+
+        const [result] = await db.promise().query(
+            `INSERT INTO grade_interpretation_rules
+                (education_level, grading_system_type, grade_direction, min_grade, max_grade, interpretation)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+            [
+                rule.education_level,
+                rule.grading_system_type,
+                rule.grade_direction,
+                rule.min_grade,
+                rule.max_grade,
+                rule.interpretation,
+            ]
+        );
+        await logAuditEvent({
+            req,
+            userId: req.user.id,
+            role: req.user.role,
+            action: 'create',
+            module: 'Grade Interpretation Rules',
+            details: `Added ${rule.interpretation} rule for ${rule.education_level}/${rule.grading_system_type}`,
+            result: 'success',
+        });
+        return res.status(201).json({ id: result.insertId, ...rule });
+    } catch (error) {
+        console.error('Failed to save grade interpretation rule:', error);
+        return res.status(500).json({ error: 'Unable to save grade interpretation rule.' });
+    }
+};
+
+exports.deleteGradeInterpretationRule = async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return res.status(400).json({ error: 'A valid interpretation rule ID is required.' });
+    try {
+        const [result] = await db.promise().query(
+            'DELETE FROM grade_interpretation_rules WHERE id = ?',
+            [id]
+        );
+        if (!result.affectedRows) return res.status(404).json({ error: 'Grade interpretation rule not found.' });
+        await logAuditEvent({
+            req,
+            userId: req.user.id,
+            role: req.user.role,
+            action: 'delete',
+            module: 'Grade Interpretation Rules',
+            details: `Removed grade interpretation rule ${id}`,
+            result: 'success',
+        });
+        return res.json({ message: 'Grade interpretation rule removed.' });
+    } catch (error) {
+        console.error('Failed to remove grade interpretation rule:', error);
+        return res.status(500).json({ error: 'Unable to remove grade interpretation rule.' });
+    }
+};
+
 // GET ALL GRADES (Staff/Admin/Officer) - grouped per scholar per semester,
 // same GWA computation as getGrades(), just across ALL scholars.
 exports.getAllGrades = (req, res) => {
@@ -2021,6 +2366,16 @@ exports.getAllGrades = (req, res) => {
                         full_name: row.full_name,
                         semester: row.semester,
                         academic_year: row.academic_year,
+                        grade_scale: row.grade_scale || 'k12',
+                        education_level: row.education_level || null,
+                        grading_system_type: row.grading_system_type || null,
+                        grade_direction: row.grade_direction || (row.grade_scale === 'college' ? 'lower_is_better' : 'higher_is_better'),
+                        grade_scale_min: row.grade_scale_min == null ? (row.grade_scale === 'college' ? 1 : 0) : Number(row.grade_scale_min),
+                        grade_scale_max: row.grade_scale_max == null ? (row.grade_scale === 'college' ? 5 : 100) : Number(row.grade_scale_max),
+                        original_average: row.original_average == null ? null : Number(row.original_average),
+                        grade_interpretation: row.grade_interpretation || null,
+                        verification_status: row.verification_status || row.status || 'pending',
+                        officer_comment: row.officer_comment || row.staff_comment || null,
                         proof_path: row.proof_path,
                         submitted_at: row.created_at,
                         subjects: [],
@@ -2033,17 +2388,31 @@ exports.getAllGrades = (req, res) => {
                     units: row.units,
                     grade: parseFloat(row.grade),
                 });
-                semMap[key].total_units += row.units;
-                semMap[key].weighted_sum += row.units * parseFloat(row.grade);
+                const usesUnits = row.education_level
+                    ? row.education_level === 'college'
+                    : row.grade_scale === 'college';
+                const units = usesUnits ? Number(row.units) || 0 : 1;
+                semMap[key].total_units += units;
+                semMap[key].weighted_sum += units * parseFloat(row.grade);
+                if (semMap[key].original_average == null && row.original_average != null) {
+                    semMap[key].original_average = Number(row.original_average);
+                }
+                if (!semMap[key].grade_interpretation && row.grade_interpretation) {
+                    semMap[key].grade_interpretation = row.grade_interpretation;
+                }
             });
 
-            const grouped = Object.values(semMap).map(s => ({
-                ...s,
-                gwa: s.total_units > 0 ? parseFloat((s.weighted_sum / s.total_units).toFixed(2)) : null,
-                status: s.total_units > 0
-                    ? (s.weighted_sum / s.total_units) <= 3.00 ? 'passed' : 'failed'
-                    : 'pending',
-            }));
+            const grouped = Object.values(semMap).map(s => {
+                const average = s.original_average ?? (s.total_units > 0 ? s.weighted_sum / s.total_units : null);
+                const legacyStatus = !s.grading_system_type && average !== null
+                    ? ((s.grade_scale === 'college' ? average <= 3.00 : average >= 75) ? 'passed' : 'failed')
+                    : null;
+                return {
+                    ...s,
+                    gwa: average === null ? null : parseFloat(average.toFixed(2)),
+                    status: legacyStatus,
+                };
+            });
 
             res.json(grouped);
         });

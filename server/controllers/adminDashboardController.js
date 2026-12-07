@@ -121,16 +121,22 @@ exports.getSummary = async (req, res) => {
       COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) AS pending,
       COALESCE(SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END), 0) AS rejected,
       COUNT(CASE WHEN submission_type = 'letter' AND LOWER(status) = 'approved'
+        AND scoring_version = 'distilbert_weighted_v1'
         AND finalized_at IS NOT NULL AND quality_score BETWEEN 0 AND 100 THEN quality_score END) AS scored_records,
       COALESCE(SUM(CASE WHEN submission_type = 'letter' AND LOWER(status) = 'approved'
+        AND scoring_version = 'distilbert_weighted_v1'
         AND finalized_at IS NOT NULL AND quality_score BETWEEN 90 AND 100 THEN 1 ELSE 0 END), 0) AS excellent_scores,
       COALESCE(SUM(CASE WHEN submission_type = 'letter' AND LOWER(status) = 'approved'
+        AND scoring_version = 'distilbert_weighted_v1'
         AND finalized_at IS NOT NULL AND quality_score >= 75 AND quality_score < 90 THEN 1 ELSE 0 END), 0) AS good_scores,
       COALESCE(SUM(CASE WHEN submission_type = 'letter' AND LOWER(status) = 'approved'
+        AND scoring_version = 'distilbert_weighted_v1'
         AND finalized_at IS NOT NULL AND quality_score >= 50 AND quality_score < 75 THEN 1 ELSE 0 END), 0) AS needs_improvement_scores,
       COALESCE(SUM(CASE WHEN submission_type = 'letter' AND LOWER(status) = 'approved'
+        AND scoring_version = 'distilbert_weighted_v1'
         AND finalized_at IS NOT NULL AND quality_score >= 0 AND quality_score < 50 THEN 1 ELSE 0 END), 0) AS non_compliant_scores,
       AVG(CASE WHEN submission_type = 'letter' AND LOWER(status) = 'approved'
+        AND scoring_version = 'distilbert_weighted_v1'
         AND finalized_at IS NOT NULL AND quality_score BETWEEN 0 AND 100 THEN quality_score END) AS average_quality_score,
       COALESCE(SUM(CASE WHEN submission_type = 'letter' AND sentiment_score > 0 THEN 1 ELSE 0 END), 0) AS positive_sentiment,
       COALESCE(SUM(CASE WHEN submission_type = 'letter' AND sentiment_score = 0 THEN 1 ELSE 0 END), 0) AS neutral_sentiment,
@@ -175,12 +181,15 @@ exports.getSummary = async (req, res) => {
       COALESCE(SUM(CASE WHEN s.quality_score >= 75 AND s.quality_score < 90 THEN 1 ELSE 0 END), 0) AS good_scores,
       COALESCE(SUM(CASE WHEN s.quality_score >= 50 AND s.quality_score < 75 THEN 1 ELSE 0 END), 0) AS needs_improvement_scores,
       COALESCE(SUM(CASE WHEN s.quality_score < 50 THEN 1 ELSE 0 END), 0) AS non_compliant_scores,
-      AVG(s.quality_score) AS average_quality_score
+      AVG(s.quality_score) AS average_quality_score,
+      AVG(s.content_score) AS average_content_score,
+      AVG(s.rule_score) AS average_rule_score
     FROM submissions s
     LEFT JOIN users u ON u.scholar_id = s.scholar_id AND u.role = 'scholar'
     WHERE s.submission_type = 'letter'
       AND LOWER(s.status) = 'approved'
       AND s.finalized_at IS NOT NULL
+      AND s.scoring_version = 'distilbert_weighted_v1'
       AND s.quality_score BETWEEN 0 AND 100
       AND s.submitted_at IS NOT NULL
     GROUP BY DATE_FORMAT(s.submitted_at, '%Y-%m'), COALESCE(NULLIF(TRIM(u.year_level), ''), 'Unspecified')

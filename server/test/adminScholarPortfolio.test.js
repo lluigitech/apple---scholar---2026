@@ -119,6 +119,38 @@ test('scholar grades use grade scale and only show outcomes after review', async
   ]);
 });
 
+test('new grading systems retain their original grade without a legacy pass/fail outcome', async () => {
+  setQueryRows(sql => {
+    if (sql.includes('SELECT scholar_id, year_level FROM users')) {
+      return [{ scholar_id: 'SCH-1', year_level: 'College 1' }];
+    }
+    return [{
+      semester: '1st',
+      academic_year: '2025-2026',
+      subject_name: 'Course',
+      units: '3',
+      grade: '3.80',
+      grade_scale: 'college',
+      education_level: 'college',
+      grading_system_type: 'gpa',
+      grade_direction: 'higher_is_better',
+      grade_scale_min: '0',
+      grade_scale_max: '4',
+      original_average: '3.80',
+      grade_interpretation: null,
+      verification_status: 'approved',
+    }];
+  });
+
+  const response = await invoke(adminController.getScholarGrades, { params: { id: '12' } });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body[0].gwa, 3.8);
+  assert.equal(response.body[0].grading_system_type, 'gpa');
+  assert.equal(response.body[0].grade_direction, 'higher_is_better');
+  assert.equal(response.body[0].academic_outcome, null);
+});
+
 test('scholar grade summary orders semesters by latest submission date', async () => {
   setQueryRows(sql => {
     if (sql.includes('SELECT scholar_id, year_level FROM users')) {
@@ -158,6 +190,7 @@ test('scholar compliance summary reports official scores and reviewed academic o
       { semester: '1st', academic_year: '2025-2026', units: '3', grade: '3.00', grade_scale: 'college', verification_status: 'approved' },
       { semester: '2nd', academic_year: '2025-2026', units: '1', grade: '90', grade_scale: 'k12', verification_status: 'pending' },
       { semester: '3rd', academic_year: '2025-2026', units: '1', grade: '70', grade_scale: 'k12', verification_status: 'approved' },
+      { semester: '4th', academic_year: '2025-2026', units: '1', grade: '3.80', grade_scale: 'college', grading_system_type: 'gpa', normalized_grade: null, verification_status: 'approved' },
     ];
   });
   complianceScore = {

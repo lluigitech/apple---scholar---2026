@@ -1,7 +1,16 @@
 import { API_ORIGIN } from '../../../utils/apiConfig.js';
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import axios from 'axios';
 import { uploadResumableFile } from '../../../utils/resumableUpload';
+import {
+    defaultSystemForEducationLevel,
+    educationLevelLabel,
+    EDUCATION_LEVELS,
+    gradeRangeForSystem,
+    GRADING_SYSTEM_LABELS,
+    resolveEducationLevel,
+    systemsForEducationLevel,
+} from '../../../utils/academicGrading';
 import {
     BookOpen, Plus, Trash2, Send, CheckCircle, AlertTriangle,
     ChevronDown, ChevronUp, Lock, GraduationCap, Loader2, Camera, X, RotateCcw,
@@ -111,26 +120,7 @@ const ScholarGrades = () => {
     const [yearLevelLoading, setYearLevelLoading] = useState(Boolean(userId));
     const [yearLevelError, setYearLevelError] = useState(userId ? '' : 'Scholar credentials not found. Please log in again.');
     const normalizedYearLevel = normalizeYearLevelKey(rawYearLevel);
-    const isSHS = normalizedYearLevel.startsWith('grade_');
-    const isCollege = normalizedYearLevel.startsWith('college_');
-    const gradingSystem = isSHS ? 'percentage' : isCollege ? 'gwa' : null;
     const yearLevelLabel = YEAR_LEVEL_LABELS[normalizedYearLevel] || rawYearLevel || 'Not set';
-
-    const gradeBounds = gradingSystem === 'gwa'
-        ? { min: 1.00, max: 5.00, step: 0.25, placeholder: 'GWA (1.00–5.00)' }
-        : gradingSystem === 'percentage'
-            ? { min: 0, max: 100, step: 1, placeholder: 'Percentage (0–100)' }
-            : null;
-
-    const gradeLabel = gradingSystem === 'gwa'
-        ? 'General Weighted Average (GWA)'
-        : gradingSystem === 'percentage' ? 'Percentage Grade' : 'Grade';
-    const averageLabel = gradingSystem === 'gwa'
-        ? 'Computed GWA (Preview)'
-        : gradingSystem === 'percentage' ? 'Computed Average (Preview)' : 'Average (Preview)';
-    const summaryAverageLabel = gradingSystem === 'gwa'
-        ? 'General Weighted Average'
-        : gradingSystem === 'percentage' ? 'General Average' : 'Average';
 
     const [grades, setGrades]               = useState([]);
     const [loading, setLoading]              = useState(true);
@@ -138,6 +128,11 @@ const ScholarGrades = () => {
 
     const [semester, setSemester]            = useState('1st Sem');
     const [academicYear, setAcademicYear]    = useState('2025-2026');
+    const [educationLevel, setEducationLevel] = useState('');
+    const [gradingSystem, setGradingSystem] = useState('');
+    const [gradeDirection, setGradeDirection] = useState('higher_is_better');
+    const [customMin, setCustomMin] = useState('0');
+    const [customMax, setCustomMax] = useState('100');
     const [subjects, setSubjects]            = useState([emptySubject(), emptySubject()]);
     const [checkingLock, setCheckingLock]    = useState(false);
     const [isLocked, setIsLocked]            = useState(false);
@@ -180,6 +175,11 @@ const ScholarGrades = () => {
                 const profileYearLevel = String(data?.year_level || '').trim();
                 setRawYearLevel(profileYearLevel);
                 setYearLevelError('');
+                const profileEducationLevel = resolveEducationLevel(profileYearLevel);
+                setEducationLevel(profileEducationLevel);
+                const profileGradingSystem = defaultSystemForEducationLevel(profileEducationLevel);
+                setGradingSystem(profileEducationLevel ? profileGradingSystem : '');
+                setGradeDirection(profileGradingSystem === 'numerical' ? 'lower_is_better' : 'higher_is_better');
                 if (profileYearLevel) localStorage.setItem('year_level', profileYearLevel);
                 else localStorage.removeItem('year_level');
             } catch (err) {
@@ -192,6 +192,52 @@ const ScholarGrades = () => {
         fetchYearLevel();
         return () => { active = false; };
     }, [userId]);
+
+    const gradeBounds = gradeRangeForSystem(gradingSystem, customMin, customMax);
+    const usesUnits = educationLevel === 'college';
+    const systemOptions = systemsForEducationLevel(educationLevel);
+    const gradeLabel = {
+        percentage: 'Grade (%)',
+        numerical: 'Grade (1.00–5.00)',
+        gpa: 'Grade Points',
+        custom: 'Grade',
+    }[gradingSystem] || 'Grade';
+    const averageLabel = {
+        percentage: 'General Average (Preview)',
+        numerical: 'GWA (Preview)',
+        gpa: 'GPA (Preview)',
+        custom: 'Average Grade (Preview)',
+    }[gradingSystem] || 'Average (Preview)';
+    const summaryAverageLabel = {
+        percentage: 'General Average',
+        numerical: 'General Weighted Average (GWA)',
+        gpa: 'Grade Point Average (GPA)',
+        custom: 'Average Grade',
+    }[gradingSystem] || 'Average';
+    const gradePlaceholder = gradeBounds
+        ? `Enter ${gradeLabel.toLowerCase()} (${gradeBounds.min.toFixed(2)}–${gradeBounds.max.toFixed(2)})`
+        : 'Enter a valid custom minimum and maximum';
+
+    const changeEducationLevel = (nextLevel) => {
+        const nextSystem = defaultSystemForEducationLevel(nextLevel);
+        setEducationLevel(nextLevel);
+        setGradingSystem(nextLevel ? nextSystem : '');
+        setGradeDirection(nextSystem === 'numerical' ? 'lower_is_better' : 'higher_is_better');
+        setCustomMin('0');
+        setCustomMax('100');
+        setSubjects(current => current.map(subject => ({ ...subject, grade: '' })));
+    };
+
+    const changeGradingSystem = (nextSystem) => {
+        setGradingSystem(nextSystem);
+        setGradeDirection(nextSystem === 'numerical' ? 'lower_is_better' : 'higher_is_better');
+        setSubjects(current => current.map(subject => ({ ...subject, grade: '' })));
+    };
+
+    const changeCustomBound = (setter, value) => {
+        setter(value);
+        setSubjects(current => current.map(subject => ({ ...subject, grade: '' })));
+    };
 
     useEffect(() => {
         let cancelled = false;
@@ -251,8 +297,23 @@ const ScholarGrades = () => {
     const handleProofChange = (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
+        const extension = file.name.split('.').pop()?.toLowerCase();
+        const allowed = {
+            jpg: 'image/jpeg',
+            jpeg: 'image/jpeg',
+            png: 'image/png',
+            pdf: 'application/pdf',
+        };
+        if (!allowed[extension] || allowed[extension] !== file.type || file.size > 10 * 1024 * 1024) {
+            setError('Choose a valid PDF, JPG, or PNG report card no larger than 10 MB.');
+            e.target.value = '';
+            return;
+        }
+        if (proofPreview) URL.revokeObjectURL(proofPreview);
         setProofFile(file);
         setProofPreview(URL.createObjectURL(file));
+        setError('');
+        e.target.value = '';
     };
 
     const removeProof = () => {
@@ -264,24 +325,21 @@ const ScholarGrades = () => {
     // Live average preview — same weighted formula as before; only the
     // label changes depending on grading system.
     const filledSubjects = subjects.filter(s => s.subject_name && s.grade !== ''
-        && (gradingSystem !== 'gwa' || s.units));
+        && (!usesUnits || s.units));
     const previewAverage = (() => {
         if (filledSubjects.length === 0) return null;
-        if (gradingSystem === 'percentage') {
-            const average = filledSubjects.reduce((sum, subject) => sum + parseFloat(subject.grade), 0) / filledSubjects.length;
-            return average.toFixed(2);
-        }
-        if (gradingSystem !== 'gwa') return null;
-        const totalUnits = filledSubjects.reduce((sum, s) => sum + parseInt(s.units), 0);
-        const weighted    = filledSubjects.reduce((sum, s) => sum + parseInt(s.units) * parseFloat(s.grade), 0);
-        return totalUnits > 0 ? (weighted / totalUnits).toFixed(2) : null;
+        const totalWeight = filledSubjects.reduce((sum, subject) => sum + (usesUnits ? Number(subject.units) : 1), 0);
+        const weighted = filledSubjects.reduce((sum, subject) => (
+            sum + (usesUnits ? Number(subject.units) : 1) * Number(subject.grade)
+        ), 0);
+        return totalWeight > 0 ? (weighted / totalWeight).toFixed(2) : null;
     })();
 
     const filledForSubmit = subjects.filter(s => s.subject_name.trim() && s.grade !== '');
     const gradesValid = Boolean(gradeBounds && filledForSubmit.length > 0 && filledForSubmit.every(s => {
         const g = parseFloat(s.grade);
         const validGrade = !isNaN(g) && g >= gradeBounds.min && g <= gradeBounds.max;
-        const validUnits = gradingSystem !== 'gwa' || (Number.isFinite(Number(s.units)) && Number(s.units) > 0);
+        const validUnits = !usesUnits || (Number.isFinite(Number(s.units)) && Number(s.units) > 0);
         return validGrade && validUnits;
     }));
 
@@ -301,8 +359,8 @@ const ScholarGrades = () => {
             setError(yearLevelError);
             return;
         }
-        if (!gradeBounds) {
-            setError('Your year level is not set or is not recognized. Update it in Settings before submitting grades.');
+        if (!educationLevel || !gradingSystem || !gradeBounds) {
+            setError('Select an education level and a valid grading scale before submitting.');
             return;
         }
 
@@ -317,7 +375,7 @@ const ScholarGrades = () => {
                 setError(`Invalid grade for "${s.subject_name}". Must be between ${gradeBounds.min.toFixed(2)} and ${gradeBounds.max.toFixed(2)}.`);
                 return;
             }
-            if (gradingSystem === 'gwa' && (!Number.isFinite(Number(s.units)) || Number(s.units) <= 0)) {
+            if (usesUnits && (!Number.isFinite(Number(s.units)) || Number(s.units) <= 0)) {
                 setError(`Enter valid units for "${s.subject_name}".`);
                 return;
             }
@@ -353,9 +411,14 @@ const ScholarGrades = () => {
             const formData = new FormData();
             formData.append('semester', semester);
             formData.append('academic_year', academicYear);
+            formData.append('education_level', educationLevel);
+            formData.append('grading_system_type', gradingSystem);
+            formData.append('grade_direction', gradeDirection);
+            formData.append('grade_scale_min', String(gradeBounds.min));
+            formData.append('grade_scale_max', String(gradeBounds.max));
             formData.append('subjects', JSON.stringify(filled.map(s => ({
                 subject_name: s.subject_name.trim(),
-                ...(gradingSystem === 'gwa' ? { units: parseFloat(s.units) } : {}),
+                ...(usesUnits ? { units: parseFloat(s.units) } : {}),
                 grade: parseFloat(s.grade),
             }))));
             const uploadId = await uploadResumableFile(proofFile, 'proof');
@@ -367,7 +430,7 @@ const ScholarGrades = () => {
                     ...authHeader(),
                 },
             });
-            setSuccess(`Grades submitted! Computed ${gradingSystem === 'gwa' ? 'GWA' : 'average'}: ${res.data.gwa?.toFixed(2) ?? 'N/A'}`);
+            setSuccess(`Grades submitted! Original ${summaryAverageLabel}: ${Number(res.data.original_average).toFixed(2)}${res.data.grade_interpretation ? ` · ${res.data.grade_interpretation}` : ''}`);
             setIsLocked(true);
             setLockInfo({ status: 'pending', staff_comment: null });
             setSubjects([emptySubject(), emptySubject()]);
@@ -385,15 +448,6 @@ const ScholarGrades = () => {
     const inputCls = 'w-full border rounded-lg px-3.5 py-2.5 outline-none transition-all';
 
     const wasRejected = lockInfo.status === 'rejected';
-
-    // "Passing" reads in the direction each grading system actually works:
-    // lower is better for GWA, higher is better for percentage.
-    const isPassingGrade = (g) => {
-        if (gradingSystem === 'gwa') return g <= 3.00;
-        if (gradingSystem === 'percentage') return g >= 75;
-        return null;
-    };
-    const previewPassStatus = previewAverage === null ? null : isPassingGrade(parseFloat(previewAverage));
 
     // Validation checklist — derived straight from existing state, no new
     // backend fields.
@@ -450,7 +504,7 @@ const ScholarGrades = () => {
                 <div style={{ background: SURFACE, border: `1px solid ${BORDER}`, borderRadius: 14, padding: '14px 16px' }}>
                     <p style={{ ...body, fontSize: '0.68rem', fontWeight: 600, color: BRONZE }}>Grading System</p>
                     <p style={{ ...display, fontSize: '1.15rem', fontWeight: 600, color: INK, marginTop: 4 }}>
-                        {yearLevelLoading ? 'Checking…' : gradingSystem === 'gwa' ? 'GWA (1.00–5.00)' : gradingSystem === 'percentage' ? 'Percentage (0–100)' : 'Not available'}
+                        {yearLevelLoading ? 'Checking…' : GRADING_SYSTEM_LABELS[gradingSystem] || 'Select below'}
                     </p>
                 </div>
             </div>
@@ -476,14 +530,6 @@ const ScholarGrades = () => {
                     <AlertStrip color={DANGER} icon={AlertTriangle}>{yearLevelError}</AlertStrip>
                 </div>
             )}
-            {!yearLevelLoading && !yearLevelError && !gradingSystem && (
-                <div style={{ marginBottom: 20 }}>
-                    <AlertStrip color={DANGER} icon={AlertTriangle} title="Year level not set">
-                        Update your year level in Settings before entering grades so the correct grading system is used.
-                    </AlertStrip>
-                </div>
-            )}
-
             <div className="grid grid-cols-1 lg:grid-cols-5 gap-5 sm:gap-6">
 
                 {/* ── LEFT: entry workspace + upload + validation ──────── */}
@@ -523,6 +569,53 @@ const ScholarGrades = () => {
                             </div>
                         </div>
 
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+                            <div>
+                                <label htmlFor="grade-education-level" style={{ ...body, fontSize: '0.68rem', fontWeight: 700, color: MUTED, letterSpacing: '0.03em', marginBottom: 6, display: 'block' }}>EDUCATION LEVEL</label>
+                                <select id="grade-education-level" className={inputCls} style={inputStyle} value={educationLevel} onChange={e => changeEducationLevel(e.target.value)}>
+                                    <option value="">Select education level</option>
+                                    {EDUCATION_LEVELS.map(level => <option key={level.value} value={level.value}>{level.label}</option>)}
+                                </select>
+                            </div>
+                            <div>
+                                <label htmlFor="grade-system" style={{ ...body, fontSize: '0.68rem', fontWeight: 700, color: MUTED, letterSpacing: '0.03em', marginBottom: 6, display: 'block' }}>GRADING SYSTEM</label>
+                                <select id="grade-system" className={inputCls} style={inputStyle} value={gradingSystem} disabled={!educationLevel} onChange={e => changeGradingSystem(e.target.value)}>
+                                    <option value="">Select grading system</option>
+                                    {systemOptions.map(system => <option key={system} value={system}>{GRADING_SYSTEM_LABELS[system]}</option>)}
+                                </select>
+                            </div>
+                        </div>
+
+                        {gradingSystem === 'custom' && (
+                            <div className="grid grid-cols-2 gap-3 mb-4">
+                                <div>
+                                    <label htmlFor="grade-scale-min" style={{ ...body, fontSize: '0.68rem', fontWeight: 700, color: MUTED, marginBottom: 6, display: 'block' }}>SCALE MINIMUM</label>
+                                    <input id="grade-scale-min" type="number" step="0.01" value={customMin} onChange={e => changeCustomBound(setCustomMin, e.target.value)} className={inputCls} style={inputStyle} />
+                                </div>
+                                <div>
+                                    <label htmlFor="grade-scale-max" style={{ ...body, fontSize: '0.68rem', fontWeight: 700, color: MUTED, marginBottom: 6, display: 'block' }}>SCALE MAXIMUM</label>
+                                    <input id="grade-scale-max" type="number" step="0.01" value={customMax} onChange={e => changeCustomBound(setCustomMax, e.target.value)} className={inputCls} style={inputStyle} />
+                                </div>
+                            </div>
+                        )}
+
+                        {['numerical', 'custom'].includes(gradingSystem) ? (
+                            <div className="mb-4">
+                                <label htmlFor="grade-direction" style={{ ...body, fontSize: '0.68rem', fontWeight: 700, color: MUTED, marginBottom: 6, display: 'block' }}>GRADE DIRECTION</label>
+                                <select id="grade-direction" className={inputCls} style={inputStyle} value={gradeDirection} onChange={e => setGradeDirection(e.target.value)}>
+                                    <option value="lower_is_better">Lower is Better</option>
+                                    <option value="higher_is_better">Higher is Better</option>
+                                </select>
+                            </div>
+                        ) : gradingSystem && (
+                            <p style={{ ...body, fontSize: '0.75rem', color: MUTED, marginBottom: 14 }}>Grade direction: Higher is Better</p>
+                        )}
+                        {gradingSystem === 'custom' && !gradeBounds && (
+                            <div className="mb-4">
+                                <AlertStrip color={DANGER} icon={AlertTriangle}>Scale minimum must be lower than the maximum.</AlertStrip>
+                            </div>
+                        )}
+
                         {checkingLock ? (
                             <div className="flex items-center gap-2 py-3" style={{ ...body, fontSize: '0.8rem', color: MUTED }}>
                                 <Loader2 size={13} className="animate-spin" /> Checking submission status…
@@ -535,15 +628,15 @@ const ScholarGrades = () => {
                             <>
                                 {/* Subject rows — single grade column per subject, per system */}
                                 <div className="mb-2" style={{ overflowX: 'auto' }}>
-                                    <div className="grid gap-2" style={{ gridTemplateColumns: gradingSystem === 'gwa' ? '2.2fr 0.8fr 1.2fr auto' : '2.2fr 1.2fr auto', minWidth: gradingSystem === 'gwa' ? 480 : 380 }}>
+                                    <div className="grid gap-2" style={{ gridTemplateColumns: usesUnits ? '2.2fr 0.8fr 1.2fr auto' : '2.2fr 1.2fr auto', minWidth: usesUnits ? 480 : 380 }}>
                                         <span style={{ ...body, fontSize: '0.66rem', fontWeight: 700, color: BRONZE, letterSpacing: '0.04em' }}>SUBJECT</span>
-                                        {gradingSystem === 'gwa' && <span style={{ ...body, fontSize: '0.66rem', fontWeight: 700, color: BRONZE, letterSpacing: '0.04em' }}>UNITS</span>}
+                                        {usesUnits && <span style={{ ...body, fontSize: '0.66rem', fontWeight: 700, color: BRONZE, letterSpacing: '0.04em' }}>UNITS</span>}
                                         <span style={{ ...body, fontSize: '0.66rem', fontWeight: 700, color: BRONZE, letterSpacing: '0.04em' }}>{gradeLabel.toUpperCase()}</span>
                                         <span />
                                     </div>
                                     <div className="space-y-2 mt-2">
                                         {subjects.map((s, i) => (
-                                            <div key={s.key} className="grid gap-2 items-center" style={{ gridTemplateColumns: gradingSystem === 'gwa' ? '2.2fr 0.8fr 1.2fr auto' : '2.2fr 1.2fr auto', minWidth: gradingSystem === 'gwa' ? 480 : 380 }}>
+                                            <div key={s.key} className="grid gap-2 items-center" style={{ gridTemplateColumns: usesUnits ? '2.2fr 0.8fr 1.2fr auto' : '2.2fr 1.2fr auto', minWidth: usesUnits ? 480 : 380 }}>
                                                 <input
                                                     className={inputCls}
                                                     style={inputStyle}
@@ -551,7 +644,7 @@ const ScholarGrades = () => {
                                                     value={s.subject_name}
                                                     onChange={e => setSubjectField(s.key, 'subject_name', e.target.value)}
                                                 />
-                                                {gradingSystem === 'gwa' && (
+                                                {usesUnits && (
                                                     <input
                                                         type="number" min="1" max="6"
                                                         className={inputCls}
@@ -565,7 +658,7 @@ const ScholarGrades = () => {
                                                     type="number" min={gradeBounds?.min} max={gradeBounds?.max} step={gradeBounds?.step}
                                                     className={inputCls}
                                                     style={inputStyle}
-                                                    placeholder={gradeBounds?.placeholder || 'Set year level in Settings'}
+                                                    placeholder={gradePlaceholder}
                                                     disabled={!gradeBounds}
                                                     value={s.grade}
                                                     onChange={e => setSubjectField(s.key, 'grade', e.target.value)}
@@ -621,13 +714,21 @@ const ScholarGrades = () => {
                                         e.preventDefault();
                                         const file = e.dataTransfer.files?.[0];
                                         if (!file) return;
+                                        const extension = file.name.split('.').pop()?.toLowerCase();
+                                        const allowed = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf' };
+                                        if (!allowed[extension] || allowed[extension] !== file.type || file.size > 10 * 1024 * 1024) {
+                                            setError('Choose a valid PDF, JPG, or PNG report card no larger than 10 MB.');
+                                            return;
+                                        }
+                                        if (proofPreview) URL.revokeObjectURL(proofPreview);
                                         setProofFile(file);
                                         setProofPreview(URL.createObjectURL(file));
+                                        setError('');
                                     }}
                                 >
                                     <Camera size={22} />
                                     <span style={{ ...body, fontSize: '0.82rem', fontWeight: 600 }}>Drag & drop, or browse PDF / image</span>
-                                    <input type="file" accept=".jpg,.jpeg,.png,.pdf,.doc,.docx" className="hidden" onChange={handleProofChange} />
+                                    <input type="file" accept=".jpg,.jpeg,.png,.pdf,application/pdf,image/jpeg,image/png" className="hidden" onChange={handleProofChange} />
                                 </label>
                             ) : (
                                 <div className="relative">
@@ -639,10 +740,11 @@ const ScholarGrades = () => {
                                     ) : (
                                         <img src={proofPreview} alt="Proof preview" className="w-full h-44 object-cover" style={{ border: `1px solid ${BORDER}`, borderRadius: 12 }} />
                                     )}
+                                    <p style={{ ...body, fontSize: '0.73rem', color: SUCCESS, marginTop: 6 }}>Ready to upload: {proofFile.name}</p>
                                     <div className="flex items-center gap-2 mt-3">
                                         <label className="flex items-center gap-1.5 cursor-pointer transition-colors" style={{ ...body, fontSize: '0.78rem', fontWeight: 600, color: PRIMARY, background: PRIMARY_TINT, border: 'none', borderRadius: 8, padding: '8px 14px' }}>
                                             <RotateCcw size={13} /> Replace File
-                                            <input type="file" accept=".jpg,.jpeg,.png,.pdf,.doc,.docx" className="hidden" onChange={handleProofChange} />
+                                            <input type="file" accept=".jpg,.jpeg,.png,.pdf,application/pdf,image/jpeg,image/png" className="hidden" onChange={handleProofChange} />
                                         </label>
                                         <button onClick={removeProof} className="flex items-center gap-1.5 transition-colors" style={{ ...body, fontSize: '0.78rem', fontWeight: 600, color: DANGER, background: `${DANGER}14`, border: 'none', borderRadius: 8, padding: '8px 14px', cursor: 'pointer' }}>
                                             <X size={13} /> Remove
@@ -702,19 +804,17 @@ const ScholarGrades = () => {
                                     <span style={{ ...body, fontSize: '0.82rem', color: MUTED }}>{summaryAverageLabel}</span>
                                     <span style={{ ...display, fontSize: '1.5rem', fontWeight: 700, color: PRIMARY }}>{previewAverage}</span>
                                 </div>
-                                {gradingSystem === 'gwa' && (
+                                {usesUnits && (
                                     <div className="flex items-baseline justify-between mt-2">
                                         <span style={{ ...body, fontSize: '0.82rem', color: MUTED }}>Total Units</span>
                                         <span style={{ ...body, fontSize: '0.9rem', fontWeight: 600, color: INK }}>
-                                            {filledSubjects.reduce((sum, s) => sum + (parseInt(s.units) || 0), 0)}
+                                            {filledSubjects.reduce((sum, s) => sum + (Number(s.units) || 0), 0)}
                                         </span>
                                     </div>
                                 )}
                                 <div className="flex items-baseline justify-between mt-2">
-                                    <span style={{ ...body, fontSize: '0.82rem', color: MUTED }}>Academic Standing</span>
-                                    <span style={{ ...body, fontSize: '0.82rem', fontWeight: 700, color: previewPassStatus === null ? MUTED : previewPassStatus ? SUCCESS : DANGER }}>
-                                        {previewPassStatus === null ? 'Set year level to check standing' : previewPassStatus ? 'Passing' : 'Needs Improvement'}
-                                    </span>
+                                    <span style={{ ...body, fontSize: '0.82rem', color: MUTED }}>Grade interpretation</span>
+                                    <span style={{ ...body, fontSize: '0.78rem', color: MUTED }}>Based on configured institution rules</span>
                                 </div>
                             </>
                         ) : (
@@ -751,13 +851,13 @@ const ScholarGrades = () => {
                                         <div className="text-left min-w-0">
                                             <p style={{ ...body, fontSize: '0.85rem', fontWeight: 700, color: INK }}>{sem.semester} AY {sem.academic_year}</p>
                                             <p style={{ ...body, fontSize: '0.72rem', color: MUTED, marginTop: 2 }}>
-                                                {sem.grade_scale === 'college' ? `${sem.total_units} total units · ` : ''}{sem.subjects.length} subjects
+                                                {sem.subjects.length} subjects
                                             </p>
                                             <div className="flex items-center gap-2 flex-wrap mt-2">
                                                 <span style={{ ...display, fontSize: '1rem', fontWeight: 700, color: PRIMARY }}>
-                                                    {sem.gwa ? sem.gwa.toFixed(2) : 'TBA'}
+                                                    {sem.original_average != null ? Number(sem.original_average).toFixed(2) : sem.gwa != null ? Number(sem.gwa).toFixed(2) : 'TBA'}
                                                 </span>
-                                                <StatusBadge status={sem.status} />
+                                                {sem.status && <StatusBadge status={sem.status} />}
                                                 <ReviewBadge status={sem.review_status} />
                                                 {sem.locked && (
                                                     <span className="flex items-center gap-1" style={{ ...body, fontSize: '0.66rem', color: MUTED, fontWeight: 700 }}>
@@ -765,6 +865,21 @@ const ScholarGrades = () => {
                                                     </span>
                                                 )}
                                             </div>
+                                            <p style={{ ...body, fontSize: '0.7rem', color: MUTED, marginTop: 5 }}>
+                                                {educationLevelLabel(sem.education_level)} · {GRADING_SYSTEM_LABELS[sem.grading_system_type] || (sem.grade_scale === 'college' ? 'Legacy College Scale' : 'Legacy K-12 Scale')}
+                                                {sem.grade_scale_min != null && sem.grade_scale_max != null ? ` · ${Number(sem.grade_scale_min).toFixed(2)}–${Number(sem.grade_scale_max).toFixed(2)}` : ''}
+                                                {['numerical', 'custom'].includes(sem.grading_system_type) && sem.grade_direction
+                                                    ? ` · ${sem.grade_direction === 'lower_is_better' ? 'Lower is Better' : 'Higher is Better'}`
+                                                    : ''}
+                                            </p>
+                                            {sem.grade_interpretation && (
+                                                <p style={{ ...body, fontSize: '0.72rem', fontWeight: 600, color: SUCCESS, marginTop: 3 }}>
+                                                    Interpretation: {sem.grade_interpretation}
+                                                </p>
+                                            )}
+                                            {(sem.education_level === 'college' || sem.grade_scale === 'college') && (
+                                                <p style={{ ...body, fontSize: '0.7rem', color: MUTED, marginTop: 3 }}>Total units: {sem.total_units}</p>
+                                            )}
                                         </div>
                                         {isOpen ? <ChevronUp size={15} style={{ color: MUTED, flexShrink: 0 }} /> : <ChevronDown size={15} style={{ color: MUTED, flexShrink: 0 }} />}
                                     </button>
@@ -781,20 +896,18 @@ const ScholarGrades = () => {
                                                 <thead>
                                                     <tr style={{ background: BG }}>
                                                         <th style={{ ...body, fontSize: '0.66rem', fontWeight: 700, color: BRONZE, letterSpacing: '0.03em', padding: '10px 18px' }}>SUBJECT</th>
-                                                        {sem.grade_scale === 'college' && <th style={{ ...body, fontSize: '0.66rem', fontWeight: 700, color: BRONZE, letterSpacing: '0.03em', padding: '10px 18px' }}>UNITS</th>}
+                                                        {(sem.education_level === 'college' || sem.grade_scale === 'college') && <th style={{ ...body, fontSize: '0.66rem', fontWeight: 700, color: BRONZE, letterSpacing: '0.03em', padding: '10px 18px' }}>UNITS</th>}
                                                         <th style={{ ...body, fontSize: '0.66rem', fontWeight: 700, color: BRONZE, letterSpacing: '0.03em', padding: '10px 18px' }}>GRADE</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody>
                                                     {sem.subjects.map((subj, ji) => {
-                                                        const passed = isPassingGrade(subj.grade);
-                                                        const gradeColor = passed === null ? MUTED : passed ? SUCCESS : DANGER;
                                                         return (
                                                             <tr key={ji} style={{ borderTop: `1px solid ${BORDER}` }}>
                                                                 <td style={{ ...body, fontSize: '0.83rem', fontWeight: 600, color: INK, padding: '10px 18px' }}>{subj.subject_name}</td>
-                                                                {sem.grade_scale === 'college' && <td style={{ ...body, fontSize: '0.83rem', color: MUTED, padding: '10px 18px' }}>{subj.units}</td>}
+                                                                {(sem.education_level === 'college' || sem.grade_scale === 'college') && <td style={{ ...body, fontSize: '0.83rem', color: MUTED, padding: '10px 18px' }}>{subj.units}</td>}
                                                                 <td style={{ padding: '10px 18px' }}>
-                                                                    <span style={{ ...body, fontSize: '0.76rem', fontWeight: 700, padding: '2px 9px', borderRadius: 999, color: gradeColor, background: `${gradeColor}14` }}>
+                                                                    <span style={{ ...body, fontSize: '0.76rem', fontWeight: 700, padding: '2px 9px', borderRadius: 999, color: MUTED, background: `${MUTED}14` }}>
                                                                         {subj.grade.toFixed(2)}
                                                                     </span>
                                                                 </td>

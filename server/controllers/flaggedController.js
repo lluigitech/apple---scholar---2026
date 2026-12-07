@@ -204,7 +204,8 @@ exports.getFlaggedScholars = (req, res) => {
                     attStats.forEach(a => { attMap[a.scholar_id] = a; });
 
                     const gradesSql = `
-                        SELECT g.scholar_id, g.units, g.grade, g.grade_scale
+                        SELECT g.scholar_id, g.units, g.grade, g.grade_scale,
+                               g.grading_system_type, g.normalized_grade
                         FROM grades g
                         WHERE g.scholar_id IN (${placeholders})
                     `;
@@ -222,10 +223,14 @@ exports.getFlaggedScholars = (req, res) => {
                             gradeRows.forEach(row => {
                                 const scholarId = row.scholar_id;
                                 const gradeScale = row.grade_scale || 'k12';
-                                const normalizedGrade = normalizeAcademicGrade(gradeScale, row.grade);
+                                const normalizedGrade = row.normalized_grade != null
+                                    ? Number(row.normalized_grade)
+                                    : row.grading_system_type
+                                        ? null
+                                        : normalizeAcademicGrade(gradeScale, row.grade);
                                 const units = Number(row.units) || 0;
 
-                                if (normalizedGrade === null || units <= 0) return;
+                                if (normalizedGrade === null || !Number.isFinite(normalizedGrade) || units <= 0) return;
 
                                 if (!normalizedScores[scholarId]) {
                                     normalizedScores[scholarId] = { weightedSum: 0, totalUnits: 0 };

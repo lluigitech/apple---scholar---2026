@@ -14,6 +14,7 @@ import FilePreviewModal from '../../components/Officer/ManualValidation/FilePrev
 import { formatDuration, getDutyHours } from '../../utils/dutyHelpers.js';
 import { fileKind } from '../../utils/submissionHelpers';
 import { formatAdminDate, getAdminPageSize } from '../../utils/adminPreferences';
+import { educationLevelLabel, GRADING_SYSTEM_LABELS } from '../../utils/academicGrading';
 
 // ── Executive design tokens ──────────────────────────────────────
 const BG           = '#F7F4EE';
@@ -269,7 +270,12 @@ const formatGradeValue = (value, scale) => {
     return scale === 'college' || !Number.isInteger(grade) ? grade.toFixed(2) : String(grade);
 };
 
-const getGradeAverageLabel = (semester) => semester.grade_scale === 'college' ? 'GWA' : 'Average Grade';
+const getGradeAverageLabel = (semester) => ({
+    percentage: 'General Average',
+    numerical: 'GWA',
+    gpa: 'GPA',
+    custom: 'Average Grade',
+}[semester.grading_system_type] || (semester.grade_scale === 'college' ? 'GWA' : 'Average Grade'));
 
 const formatAdminTime = (value) => {
     if (!value) return null;
@@ -1104,13 +1110,20 @@ const ScholarProfileView = () => {
                                     <div key={index} className="py-3" style={{ borderBottom: index < list.length - 1 ? `1px solid ${BORDER}` : 'none' }}>
                                         <div className="flex items-baseline justify-between gap-3">
                                             <p style={{ ...sans, fontSize: '0.9rem', fontWeight: 600, color: INK }}>{semester.semester} AY {semester.academic_year}</p>
-                                            <span style={{ ...numeric, fontSize: '1.1rem', fontWeight: 600, color: PRIMARY }}>{semester.gwa == null ? 'TBA' : Number(semester.gwa).toFixed(2)}</span>
+                                            <span style={{ ...numeric, fontSize: '1.1rem', fontWeight: 600, color: PRIMARY }}>{semester.original_average == null && semester.gwa == null ? 'TBA' : Number(semester.original_average ?? semester.gwa).toFixed(2)}</span>
                                         </div>
+                                        <p style={{ ...sans, fontSize: '0.72rem', color: MUTED, marginTop: 3 }}>
+                                            {educationLevelLabel(semester.education_level)} · {GRADING_SYSTEM_LABELS[semester.grading_system_type] || (semester.grade_scale === 'college' ? 'Legacy College Scale' : 'Legacy K-12 Scale')}
+                                            {['numerical', 'custom'].includes(semester.grading_system_type) && semester.grade_direction
+                                                ? ` · ${semester.grade_direction === 'lower_is_better' ? 'Lower is Better' : 'Higher is Better'}`
+                                                : ''}
+                                        </p>
                                         <div className="flex flex-wrap items-center gap-2 mt-1.5">
                                             <span style={{ ...sans, fontSize: '0.78rem', color: MUTED }}>{semester.total_units} units</span>
                                             <StatusBadge status={semester.verification_status || 'pending'} />
                                             {semester.academic_outcome && <StatusBadge status={semester.academic_outcome} />}
                                         </div>
+                                        {semester.grade_interpretation && <p style={{ ...sans, fontSize: '0.74rem', color: SUCCESS, marginTop: 4 }}>Interpretation: {semester.grade_interpretation}</p>}
                                     </div>
                                 ))}
                             </Panel>
@@ -1185,6 +1198,13 @@ const ScholarProfileView = () => {
                                                 {sem.academic_outcome && <StatusBadge status={sem.academic_outcome} />}
                                             </div>
                                         </div>
+                                        <p className="px-5 sm:px-6 pb-3" style={{ ...sans, fontSize: '0.74rem', color: MUTED }}>
+                                            {educationLevelLabel(sem.education_level)} · {GRADING_SYSTEM_LABELS[sem.grading_system_type] || (sem.grade_scale === 'college' ? 'Legacy College Scale' : 'Legacy K-12 Scale')}
+                                            {['numerical', 'custom'].includes(sem.grading_system_type) && sem.grade_direction
+                                                ? ` · ${sem.grade_direction === 'lower_is_better' ? 'Lower is Better' : 'Higher is Better'}`
+                                                : ''}
+                                            {sem.grade_interpretation ? ` · ${sem.grade_interpretation}` : ''}
+                                        </p>
                                         {isOpen ? <ChevronUp size={16} className="flex-shrink-0" style={{ color: BRONZE }} /> : <ChevronDown size={16} className="flex-shrink-0" style={{ color: BRONZE }} />}
                                     </button>
                                     {isOpen && (
@@ -1202,7 +1222,9 @@ const ScholarProfileView = () => {
                                                     <tbody>
                                                         {subjects.map((subj, ji) => {
                                                             const grade = Number(subj.grade);
-                                                            const gradeApproved = sem.verification_status === 'approved' && Number.isFinite(grade);
+                                                            const gradeApproved = sem.verification_status === 'approved'
+                                                                && !sem.grading_system_type
+                                                                && Number.isFinite(grade);
                                                             const passing = gradeApproved && isPassingGrade(grade, sem.grade_scale);
                                                             return (
                                                                 <tr key={ji} style={{ borderBottom: ji < subjects.length - 1 ? `1px solid ${BORDER}` : 'none' }}>

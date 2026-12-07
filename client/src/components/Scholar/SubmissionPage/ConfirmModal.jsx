@@ -23,7 +23,7 @@ const outlineBtn = { display: 'flex', alignItems: 'center', justifyContent: 'cen
 const filledBtn = { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '11px 18px', border: 'none', borderRadius: 12, background: `linear-gradient(135deg, ${PRIMARY} 0%, ${PRIMARY_DARK} 100%)`, color: '#fff', ...body, fontSize: '0.85rem', fontWeight: 600, cursor: 'pointer' };
 
 const ConfirmModal = ({ ev, submitting, submitError, onCancel, onConfirm }) => {
-    const failedItems = ev.checklist.filter(c => !c.passed);
+    const failedItems = (ev?.checklist || []).filter(c => !c.passed);
 
     return (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(36,21,18,0.55)' }}>
@@ -47,12 +47,6 @@ const ConfirmModal = ({ ev, submitting, submitError, onCancel, onConfirm }) => {
                         </p>
                     </div>
 
-                    {ev.sentimentLabel && (
-                        <div style={{ background: BG, border: `1px solid ${BORDER}`, borderRadius: RADIUS, padding: 14, marginBottom: 16 }}>
-                            <p style={{ ...body, fontSize: '0.72rem', fontWeight: 700, color: PRIMARY, marginBottom: 6 }}>LETTER CLASSIFICATION</p>
-                            <p style={{ ...body, fontSize: '0.76rem', color: MUTED }}>Sentiment: {ev.sentimentLabel}</p>
-                        </div>
-                    )}
 
                     {/* ── 4. Improvement checklist ── */}
                     <div style={{ background: failedItems.length ? `${DANGER}0a` : `${SUCCESS}0d`, border: `1px solid ${failedItems.length ? `${DANGER}33` : `${SUCCESS}33`}`, borderRadius: RADIUS, padding: '16px 18px', marginBottom: 16 }}>

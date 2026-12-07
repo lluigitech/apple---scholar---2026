@@ -187,7 +187,7 @@ router.post('/login', failedLoginLimit({ windowMs: 15 * 60 * 1000, max: 10 }), (
                 id: user.id,
                 scholar_id: user.scholar_id,
                 year_level: user.year_level || null,
-                must_change_password: user.must_change_password === 1,
+                must_change_password: Number(user.must_change_password) === 1,
                 birth_date: user.birth_date || null,
                 age: currentAge ?? user.age ?? null,
             });

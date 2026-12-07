@@ -92,7 +92,7 @@ const verifyToken = (req, res, next) => {
                     id: rows[0].id,
                     role: normalizeRole(rows[0].role),
                     scholar_id: rows[0].scholar_id,
-                    must_change_password: Boolean(rows[0].must_change_password),
+                    must_change_password: Number(rows[0].must_change_password) === 1,
                     name: rows[0].full_name,
                     email: rows[0].email,
                     year_level: rows[0].year_level,

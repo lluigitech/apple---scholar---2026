@@ -47,6 +47,22 @@ const uploadCloud = multer({
     }
 });
 
+const gradeProofTypes = new Map([
+    ['.jpg', 'image/jpeg'],
+    ['.jpeg', 'image/jpeg'],
+    ['.png', 'image/png'],
+    ['.pdf', 'application/pdf'],
+]);
+const uploadGradeProof = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 10 * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+        const extension = path.extname(file.originalname || '').toLowerCase();
+        if (gradeProofTypes.get(extension) === file.mimetype) cb(null, true);
+        else cb(new Error('Only PDF, JPG, and PNG report cards are allowed.'));
+    },
+});
+
 const uploadChunk = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 1024 * 1024 + 1 },
@@ -114,6 +130,9 @@ router.post('/letters/bulk-docx', verifyToken, requireRole(['admin'], { action: 
 // ALL GRADES (Admin)
 // NOTE: Must come BEFORE /grades/:scholar_id to avoid being shadowed by the :scholar_id parameter
 router.get('/grades/all', verifyToken, requireRole(['admin']), submissionController.getAllGrades);
+router.get('/grades/interpretation-rules', verifyToken, requireRole(['admin']), submissionController.getGradeInterpretationRules);
+router.post('/grades/interpretation-rules', verifyToken, requireRole(['admin']), submissionController.createGradeInterpretationRule);
+router.delete('/grades/interpretation-rules/:id', verifyToken, requireRole(['admin']), submissionController.deleteGradeInterpretationRule);
 
 // GRADES (Owner or Admin for reads; Scholar-only for submit -> Cloudinary)
 router.get('/grades/:scholar_id', verifyToken, requireRole(['admin', 'scholar'], {
@@ -134,7 +153,7 @@ router.get('/grades/:scholar_id/check/:semester/:academic_year', verifyToken, re
     action: 'VIEW_ACADEMIC_RECORD',
     resourceType: 'grades',
 }), submissionController.checkGradesLocked);
-router.post('/grades/submit', rateLimit({ windowMs: 60 * 60 * 1000, max: 10, message: 'Upload limit reached. Please try again later.' }), verifyToken, requireRole(['scholar']), uploadCloud.single('proof'), validateUploadedFileSignatures, scanUploadedFiles, submissionController.submitGrades);
+router.post('/grades/submit', rateLimit({ windowMs: 60 * 60 * 1000, max: 10, message: 'Upload limit reached. Please try again later.' }), verifyToken, requireRole(['scholar']), uploadGradeProof.single('proof'), validateUploadedFileSignatures, scanUploadedFiles, submissionController.submitGrades);
 router.post('/grades/submit-resumable', rateLimit({ windowMs: 60 * 60 * 1000, max: 10, message: 'Upload limit reached. Please try again later.' }), verifyToken, requireRole(['scholar']), uploadCloud.none(), submissionController.submitGradesResumable);
 
 // REVIEW GRADES (Officer)

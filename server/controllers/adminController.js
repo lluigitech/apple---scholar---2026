@@ -990,6 +990,8 @@ exports.getScholarGrades = (req, res) => {
 
         const sql = `
             SELECT id, semester, academic_year, subject_name, units, grade, grade_scale,
+                education_level, grading_system_type, grade_direction, grade_scale_min, grade_scale_max,
+                original_average, normalized_grade, grade_interpretation,
                 proof_path, verification_status, officer_comment, created_at
             FROM grades
             WHERE scholar_id = ?
@@ -1006,6 +1008,13 @@ exports.getScholarGrades = (req, res) => {
                         semester: row.semester,
                         academic_year: row.academic_year,
                         grade_scale: row.grade_scale || resolveGradeScale(lookupData[0].year_level),
+                        education_level: row.education_level || null,
+                        grading_system_type: row.grading_system_type || null,
+                        grade_direction: row.grade_direction || null,
+                        grade_scale_min: row.grade_scale_min == null ? null : Number(row.grade_scale_min),
+                        grade_scale_max: row.grade_scale_max == null ? null : Number(row.grade_scale_max),
+                        original_average: row.original_average == null ? null : Number(row.original_average),
+                        grade_interpretation: row.grade_interpretation || null,
                         subjects: [],
                         total_units: 0,
                         weighted_sum: 0,
@@ -1037,7 +1046,8 @@ exports.getScholarGrades = (req, res) => {
 
             const semesters = Object.values(semMap).map(sem => {
                 const { review_statuses, ...semester } = sem;
-                const average = sem.total_units > 0 ? sem.weighted_sum / sem.total_units : null;
+                const average = sem.original_average
+                    ?? (sem.total_units > 0 ? sem.weighted_sum / sem.total_units : null);
                 const verificationStatus = review_statuses.includes('rejected')
                     ? 'rejected'
                     : review_statuses.every(status => status === 'approved') ? 'approved' : 'pending';
@@ -1045,7 +1055,7 @@ exports.getScholarGrades = (req, res) => {
                     ...semester,
                     gwa: average === null ? null : parseFloat(average.toFixed(2)),
                     verification_status: verificationStatus,
-                    academic_outcome: average === null || verificationStatus !== 'approved'
+                    academic_outcome: average === null || verificationStatus !== 'approved' || sem.grading_system_type
                         ? null
                         : (sem.grade_scale === 'college' ? average <= 3.00 : average >= 75) ? 'passed' : 'failed',
                 };
@@ -1382,23 +1392,28 @@ exports.getScholarComplianceSummary = (req, res) => {
 
                                 // Academic (grades)
                                 db.query(
-                                    'SELECT semester, academic_year, units, grade, grade_scale, verification_status FROM grades WHERE scholar_id = ?',
+                                    `SELECT semester, academic_year, units, grade, grade_scale,
+                                            grading_system_type, normalized_grade, verification_status
+                                     FROM grades WHERE scholar_id = ?`,
                                     [scholarId],
                                     (gErr, gData) => {
                                         if (gErr) return res.status(500).json({ error: 'Error fetching grades' });
 
                                         const semMap = {};
                                         gData.forEach(row => {
+                                            if (row.grading_system_type && row.normalized_grade == null) return;
                                             const key = `${row.semester}|${row.academic_year}`;
                                             if (!semMap[key]) semMap[key] = {
                                                 totalUnits: 0,
                                                 weightedSum: 0,
-                                                gradeScale: row.grade_scale || resolveGradeScale(lookupData[0].year_level),
+                                                gradeScale: row.grading_system_type
+                                                    ? 'normalized'
+                                                    : row.grade_scale || resolveGradeScale(lookupData[0].year_level),
                                                 reviewStatuses: [],
                                             };
                                             semMap[key].reviewStatuses.push(String(row.verification_status || 'pending').toLowerCase());
                                             const units = Number(row.units) || 0;
-                                            const grade = Number(row.grade);
+                                            const grade = Number(row.normalized_grade ?? row.grade);
                                             if (!Number.isFinite(grade)) return;
                                             semMap[key].totalUnits += units;
                                             semMap[key].weightedSum += units * grade;

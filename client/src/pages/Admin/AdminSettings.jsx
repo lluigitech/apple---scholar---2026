@@ -3,10 +3,12 @@ import axios from 'axios';
 import {
   Bell, Check, Database, FileText, Lock, Mail, MessageSquare, Monitor, RefreshCw,
   RotateCcw, Rows3, Rows4, Save, Send, Settings, ShieldCheck, SlidersHorizontal, StretchHorizontal, User, UserCog, Clock, Calendar, X, KeyRound,
+  GraduationCap,
 } from 'lucide-react';
 import ComplianceManager from './SettingsComponent/ComplianceManager';
 import BackupRecovery from './SettingsComponent/BackupRecovery';
 import SecurityAuditLogs from './SettingsComponent/SecurityAuditLogs';
+import GradeInterpretationRules from './SettingsComponent/GradeInterpretationRules';
 import AdminPageHeader from '../../components/Admin/AdminPageHeader';
 import { getPasswordRequirementError, isValidPassword } from '../../utils/passwordPolicy.js';
 
@@ -41,6 +43,7 @@ const display = { fontFamily: "'Playfair Display', Georgia, serif" };
 
 const TABS = [
   ['general', 'General', Settings],
+  ['grading', 'Grade Interpretation', GraduationCap],
   ['compliance', 'Risk & Flagging', ShieldCheck],
   ['backup', 'Backup & Recovery', Database],
   ['security', 'Security Audit', FileText],
@@ -616,6 +619,7 @@ const AdminSettings = () => {
         )}
 
         {activeTab === 'compliance' && <ComplianceManager embedded />}
+        {activeTab === 'grading' && <GradeInterpretationRules />}
         {activeTab === 'backup' && <BackupRecovery embedded />}
         {activeTab === 'security' && <SecurityAuditLogs embedded />}
       </div>

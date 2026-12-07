@@ -97,8 +97,19 @@ CREATE TABLE IF NOT EXISTS submissions (
   generated_pdf_path VARCHAR(1000) DEFAULT NULL,
   sentiment_score DECIMAL(7,2) DEFAULT NULL,
   sentiment_label VARCHAR(64) DEFAULT NULL,
-  content_score INT DEFAULT NULL,
+  content_score DECIMAL(5,2) DEFAULT NULL,
   content_breakdown TEXT DEFAULT NULL,
+  scoring_version VARCHAR(64) DEFAULT NULL,
+  rule_score DECIMAL(5,2) DEFAULT NULL,
+  rule_breakdown TEXT DEFAULT NULL,
+  missing_categories TEXT DEFAULT NULL,
+  missing_requirements TEXT DEFAULT NULL,
+  paragraph_results TEXT DEFAULT NULL,
+  requirements_complete TINYINT(1) DEFAULT NULL,
+  evaluation_authority VARCHAR(32) DEFAULT NULL,
+  evaluation_breakdown TEXT DEFAULT NULL,
+  quality_score DECIMAL(5,2) DEFAULT NULL,
+  quality_status VARCHAR(64) DEFAULT NULL,
   quality_label VARCHAR(64) DEFAULT NULL,
   needs_followup TINYINT(1) NOT NULL DEFAULT 0,
   submitted_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -170,6 +181,14 @@ CREATE TABLE IF NOT EXISTS grades (
   units DECIMAL(4,2) DEFAULT 0.00,
   grade DECIMAL(5,2) DEFAULT 0.00,
   grade_scale ENUM('k12', 'college') NOT NULL DEFAULT 'k12',
+  education_level VARCHAR(32) DEFAULT NULL,
+  grading_system_type VARCHAR(32) DEFAULT NULL,
+  grade_direction VARCHAR(24) DEFAULT NULL,
+  grade_scale_min DECIMAL(7,2) DEFAULT NULL,
+  grade_scale_max DECIMAL(7,2) DEFAULT NULL,
+  original_average DECIMAL(7,2) DEFAULT NULL,
+  normalized_grade DECIMAL(7,2) DEFAULT NULL,
+  grade_interpretation VARCHAR(64) DEFAULT NULL,
   proof_path VARCHAR(500) DEFAULT NULL,
   verification_status VARCHAR(64) DEFAULT 'pending',
   officer_comment TEXT DEFAULT NULL,
@@ -177,7 +196,23 @@ CREATE TABLE IF NOT EXISTS grades (
   finalized_at DATETIME DEFAULT NULL,
   export_available_at DATETIME DEFAULT NULL,
   finalization_batch_id VARCHAR(64) DEFAULT NULL,
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS grade_interpretation_rules (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  education_level VARCHAR(32) NOT NULL,
+  grading_system_type VARCHAR(32) NOT NULL,
+  grade_direction VARCHAR(24) NOT NULL,
+  min_grade DECIMAL(7,2) NOT NULL,
+  max_grade DECIMAL(7,2) NOT NULL,
+  interpretation VARCHAR(64) NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_grade_interpretation_range
+    (education_level, grading_system_type, grade_direction, min_grade, max_grade),
+  INDEX idx_grade_interpretation_lookup
+    (education_level, grading_system_type, grade_direction)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS compliance_settings (

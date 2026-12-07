@@ -9,15 +9,10 @@ const controllerContent = fs.readFileSync(
 
 assert.doesNotMatch(controllerContent, /const bodyEvaluation = scoreLetterBody\(rawLetter\);/, 'preview must not use baseline scorer for new submissions');
 assert.doesNotMatch(controllerContent, /const bodyEvaluation = scoreLetterBody\(normalizedPayload\.letter_content\);/, 'submission must not use baseline scorer for new submissions');
-assert.match(controllerContent, /const v3Evaluation = scoreLetterBodyExperimentalV3\(rawLetter\);/);
-assert.match(controllerContent, /const v3Evaluation = scoreLetterBodyExperimentalV3\(normalizedPayload\.letter_content\);/);
-assert.match(controllerContent, /normalizedPayload\.content_score = normalizeSubmissionValue\(v3Percentage\);/);
-assert.match(controllerContent, /body_score: v3Evaluation\.totalScore/);
-assert.match(controllerContent, /source: classification \? 'rule_based_v3_tfidf' : 'rule_based_v3'/);
-assert.match(controllerContent, /fallback: !classification/);
-assert.match(controllerContent, /predictLetterSentiment\(normalizedPayload\.letter_content\)/);
-assert.match(controllerContent, /normalizedPayload\.sentiment_score = normalizeSubmissionValue\(classification\.sentiment_score\)/);
-assert.match(controllerContent, /breakdown\.primary_classification = classification/);
+assert.match(controllerContent, /evaluateWeightedLetter\(structural\.evaluationInput\)/);
+assert.match(controllerContent, /evaluateWeightedLetter\(\s*authoritativeStructuralValidation\.evaluationInput\s*\)/);
+assert.doesNotMatch(controllerContent, /const v3Evaluation = scoreLetterBodyExperimentalV3\(rawLetter\);/);
+assert.match(controllerContent, /ENABLE_DISTILBERT_HYBRID_V1/);
 assert.doesNotMatch(
   controllerContent,
   /predictLetterWithMl/,

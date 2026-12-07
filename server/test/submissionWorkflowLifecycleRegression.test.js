@@ -139,14 +139,14 @@ assert.ok(
 
 assert.ok(
   scholarSubmissionContent.includes('This task is closed. Late submissions are not accepted.') &&
-    scholarSubmissionContent.includes('disabled={deadlineBlocked || evalResult.flagged}') &&
+  scholarSubmissionContent.includes('const submitBlocked =') &&
       !controllerContent.includes('Number(effectiveScore) < 75'),
     'a low-scoring monthly letter should remain submittable for Officer review'
 );
 
 assert.ok(
   scholarGradesContent.includes('This task is closed. Late submissions are not accepted.') &&
-    scholarGradesContent.includes('disabled={submitting || checkingDeadline || !taskDeadline?.assigned || taskDeadline.closed'),
+    scholarGradesContent.includes('disabled={!gradeBounds || submitting || checkingDeadline || !taskDeadline?.assigned || taskDeadline.closed'),
   'the Scholar Grades submission control should be disabled for closed or unverified tasks'
 );
 
@@ -186,7 +186,7 @@ const gradesDeadlineCheck = controllerContent.indexOf(
   'Number(assignedTask.deadline_passed) === 1',
   gradesSubmitStart
 );
-const gradesCloudUpload = controllerContent.indexOf('uploadFileToConfiguredStorage(req.file, scholar_id)', gradesSubmitStart);
+const gradesCloudUpload = controllerContent.indexOf('uploadFileToConfiguredStorage(', gradesSubmitStart);
 assert.ok(
   gradesSubmitStart !== -1 &&
     gradesDeadlineCheck > gradesSubmitStart &&

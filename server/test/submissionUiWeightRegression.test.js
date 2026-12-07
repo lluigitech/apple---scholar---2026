@@ -11,19 +11,13 @@ const confirmModal = fs.readFileSync(
   'utf8'
 );
 
-assert.ok(submissionUi.includes('75 pts'), 'Report should have 75 points');
-assert.ok(submissionUi.includes('20 pts'), 'Media should have 20 points');
-assert.ok(submissionUi.includes('5 pts'), 'Information should have 5 points');
-
-assert.ok(!submissionUi.includes('75% weight'), 'Incorrect 75% report weight');
-assert.ok(!submissionUi.includes('25% weight'), 'Incorrect 25% media weight');
-assert.ok(!submissionUi.includes('30% weight'), 'Incorrect 30% media weight');
-
-assert.ok(submissionUi.includes('Sentiment: {evalResult.sentimentLabel}'), 'Scholar preview should continue showing sentiment');
-assert.ok(!submissionUi.includes('Academic tone'), 'Scholar preview should not show Academic Tone');
-assert.ok(!submissionUi.includes('toneLabel'), 'Scholar preview should not use Academic Tone results or feedback');
-assert.ok(confirmModal.includes('Sentiment: {ev.sentimentLabel}'), 'Confirmation modal should continue showing sentiment');
-assert.ok(!confirmModal.includes('Academic tone'), 'Confirmation modal should not show Academic Tone');
-assert.ok(!confirmModal.includes('toneLabel'), 'Confirmation modal should not render Academic Tone results');
+assert.ok(submissionUi.includes('CORRESPONDENCE EVALUATION'), 'Hybrid correspondence evaluation should be displayed');
+assert.ok(submissionUi.includes('CONTENT EVALUATION'), 'Content evaluation should be displayed');
+assert.ok(submissionUi.includes('STRUCTURAL EVALUATION'), 'Structural evaluation should be displayed');
+assert.ok(submissionUi.includes('Academic updates'), 'Academic content category should be displayed');
+assert.ok(submissionUi.includes('Difficulties or problems'), 'Difficulty content category should be displayed');
+assert.ok(submissionUi.includes('Self-improvement'), 'Self-improvement category should be displayed');
+assert.ok(submissionUi.includes('Family updates'), 'Family content category should be displayed');
+assert.ok(!submissionUi.includes('Sentiment:'), 'Sentiment should not be shown in the hybrid correspondence preview');
 
 console.log('submissionUiWeightRegression test passed');

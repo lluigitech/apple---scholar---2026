@@ -446,7 +446,8 @@ exports.getComplianceStatus = (req, res) => {
     `;
 
     const scholarSql = `
-        SELECT u.year_level, u.created_at, g.units, g.grade, g.grade_scale
+        SELECT u.year_level, u.created_at, g.units, g.grade, g.grade_scale,
+               g.grading_system_type, g.normalized_grade
         FROM users u
         LEFT JOIN grades g ON g.scholar_id = u.scholar_id
         WHERE u.scholar_id = ?
@@ -543,9 +544,13 @@ exports.getComplianceStatus = (req, res) => {
 
                             academicGrades.forEach((row) => {
                                 const gradeScale = row.grade_scale || 'k12';
-                                const normalized = normalizeAcademicGrade(gradeScale, row.grade);
+                                const normalized = row.normalized_grade != null
+                                    ? Number(row.normalized_grade)
+                                    : row.grading_system_type
+                                        ? null
+                                        : normalizeAcademicGrade(gradeScale, row.grade);
                                 const units = Number(row.units) || 0;
-                                if (normalized === null || units <= 0) return;
+                                if (normalized === null || !Number.isFinite(normalized) || units <= 0) return;
                                 weightedSum += units * normalized;
                                 totalUnits += units;
                             });
@@ -1037,6 +1042,8 @@ exports.getMonthlyLetterLeaderboard = async (req, res) => {
         s.submission_type = 'letter'
         AND s.status = 'approved'
         AND s.finalized_at IS NOT NULL
+        AND s.scoring_version = 'distilbert_weighted_v1'
+        AND s.evaluation_authority = 'authoritative'
         AND s.quality_score BETWEEN 0 AND 100
         AND s.submitted_at IS NOT NULL
     `;
@@ -1053,7 +1060,10 @@ exports.getMonthlyLetterLeaderboard = async (req, res) => {
         const rankingQuery = db.promise().query(
             `SELECT s.scholar_id, MAX(u.full_name) AS full_name,
                     MAX(u.year_level) AS year_level,
-                    MAX(s.quality_score) AS score
+                    AVG(s.quality_score) AS score,
+                    AVG(s.content_score) AS content_score,
+                    AVG(s.rule_score) AS rule_score,
+                    COUNT(*) AS evaluated_submissions
              FROM submissions s
              INNER JOIN users u ON u.scholar_id = s.scholar_id AND u.role = 'scholar'
              WHERE ${eligibleSubmissionConditions}
@@ -1098,7 +1108,10 @@ exports.getMonthlyLetterLeaderboard = async (req, res) => {
             scholar_id: row.scholar_id,
             name: row.full_name,
             year_level: row.year_level,
-            score: row.score,
+            score: Number(row.score),
+            content_score: Number(row.content_score),
+            rule_score: Number(row.rule_score),
+            evaluated_submissions: Number(row.evaluated_submissions),
         })));
         const groupRows = { juniorHigh: [], seniorHigh: [], college: [] };
         overallRanking.forEach((row) => {
@@ -1110,8 +1123,10 @@ exports.getMonthlyLetterLeaderboard = async (req, res) => {
         );
         const formatRankingRows = (items, positionLimit) => {
             const visibleRows = isAdmin ? items : items.filter(row => row.rank <= positionLimit);
-            return visibleRows.map(({ name, score, rank }) => (
-                isAdmin ? { name, score, rank } : { name, rank }
+            return visibleRows.map(({ name, score, rank, content_score, rule_score, evaluated_submissions }) => (
+                isAdmin
+                    ? { name, score, rank, content_score, rule_score, evaluated_submissions }
+                    : { name, rank }
             ));
         };
 
@@ -1125,6 +1140,9 @@ exports.getMonthlyLetterLeaderboard = async (req, res) => {
             ? {
                 score: personalRow.score,
                 rank: personalRow.rank,
+                ...(Number.isFinite(personalRow.content_score) ? { content_score: personalRow.content_score } : {}),
+                ...(Number.isFinite(personalRow.rule_score) ? { rule_score: personalRow.rule_score } : {}),
+                ...(Number.isFinite(personalRow.evaluated_submissions) ? { evaluated_submissions: personalRow.evaluated_submissions } : {}),
                 totalScholars: overallRanking.length,
                 group: personalGroup,
                 groupRank: personalGroupRow?.rank ?? null,
