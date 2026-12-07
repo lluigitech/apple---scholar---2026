@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useParams } from 'react-router-dom';
 import AuthProvider from './context/AuthProvider';
 import { ROLE_HOME, useAuth } from './context/auth';
@@ -80,16 +81,22 @@ const ProtectedRoute = ({ children, allowedRoles }) => {
 };
 
 const LoginRoute = () => {
-  const { status, user } = useAuth();
+  const { status, logout } = useAuth();
+  const logoutStarted = useRef(false);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+
+  useEffect(() => {
+    if (!['authenticated', 'unavailable'].includes(status) || logoutStarted.current) return;
+    logoutStarted.current = true;
+    setIsSigningOut(true);
+    void logout().finally(() => setIsSigningOut(false));
+  }, [status, logout]);
+
   if (status === 'checking') return <SessionStatus message="Verifying your session..." />;
-  if (status === 'unavailable') return <Login />;
-  if (status !== 'authenticated' || !user) return <Login />;
-  if (user.must_change_password) {
-    return <Navigate to="/account/setup" replace />;
+  if (status === 'authenticated' || status === 'unavailable' || isSigningOut) {
+    return <SessionStatus message="Signing out your current session before showing login..." />;
   }
-  const roleHome = ROLE_HOME[user.role?.toLowerCase()];
-  if (!roleHome) return <Login />;
-  return <Navigate to={roleHome} replace />;
+  return <Login />;
 };
 
 const AccountSetupRoute = () => {

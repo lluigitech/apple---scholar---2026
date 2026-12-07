@@ -54,6 +54,7 @@ const AuthProvider = ({ children }) => {
             if (token) {
                 await axios.post(`${API_ORIGIN}/api/logout`, {}, {
                     headers: { Authorization: `Bearer ${token}` },
+                    timeout: 5000,
                 });
             }
         } catch (error) {
