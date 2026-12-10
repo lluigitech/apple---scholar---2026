@@ -17,13 +17,12 @@ test('monthly letter review PDF includes visible report fields without hidden st
       course: 'BS Education',
       school: 'Example University',
       qualityScore: 91,
-      sentiment: 'positive',
       submittedAt: '2026-09-28 09:00:00',
     }],
   });
 
   assert.match(html, /QUALITY SCORE/);
-  assert.match(html, /SENTIMENT/);
+  assert.doesNotMatch(html, /SENTIMENT|sentiment/i);
   assert.match(html, /SUBMITTED AT/);
   assert.match(html, /Sam Santos/);
   assert.match(html, /AS-2026-000001/);

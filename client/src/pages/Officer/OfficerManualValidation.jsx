@@ -252,7 +252,6 @@ const describeEntry = (category, scholar, item, resolveFile) => {
     if (item.quality_score !== null && item.quality_score !== undefined && item.quality_score !== '' && Number.isFinite(Number(item.quality_score))) {
       extras.push({ text: `Quality ${Math.round(item.quality_score)}`, color: SUCCESS });
     }
-    if (item.sentiment_label) extras.push({ text: item.sentiment_label, color: item.sentiment_label.includes('Negative') ? DANGER : SUCCESS });
   } else if (category === 'grades') {
     typeLabel = 'Grades';
     docLabel = `${item.semester} · AY ${item.academic_year}`;

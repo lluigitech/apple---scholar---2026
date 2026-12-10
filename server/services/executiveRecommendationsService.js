@@ -23,7 +23,7 @@ const generateExecutiveRecommendation = async ({ yearLevel, analyticsSummary }) 
                     'For an in-progress selected month, call it month-to-date and do not treat lower raw counts than the full previous month as a decline. If the selected period is upcoming, say so and do not compare its activity with the previous month.',
                     'Do not claim that a change was caused by a particular action, and do not call higher counts an improvement without context. Mention when the previous month has insufficient data for comparison.',
                     'Treat roster size, average compliance, retention, and active operations as current snapshots; do not compare them with the previous month.',
-                    'Compare registrations, sentiment, submission outcomes, attendance, scoring, and assigned-requirement submissions using their previous-month values. Report pending letter reviews for the selected month only.',
+                    'Compare registrations, submission outcomes, attendance, scoring, and assigned-requirement submissions using their previous-month values. Report pending letter reviews for the selected month only.',
                     'Treat attendance rate as the share of recorded attendance entries marked present or late; do not make claims about unrecorded duties.',
                     'Requirement submission counts use current active scholars and date-based matching to assigned tasks, so describe them as a matched-record comparison rather than an exact historical roster snapshot.',
                     'If group attendance aggregates are available, summarize the group-level pattern without identifying or naming groups.',

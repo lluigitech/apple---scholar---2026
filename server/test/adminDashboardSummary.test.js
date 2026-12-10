@@ -64,7 +64,6 @@ test('dashboard summary returns zero counts for successful empty aggregates', as
       total_records: 0, approved: 0, pending: 0, rejected: 0,
       scored_records: 0, excellent_scores: 0, good_scores: 0,
       needs_improvement_scores: 0, non_compliant_scores: 0, average_quality_score: null,
-      positive_sentiment: 0, neutral_sentiment: 0, negative_sentiment: 0, unscored_sentiment: 0,
     }],
     'FROM submissions s': [],
     'FROM audit_logs': [],
@@ -92,7 +91,6 @@ test('dashboard summary returns zero counts for successful empty aggregates', as
         needsImprovement: 0, nonCompliant: 0, average: 0,
       },
       qualityScoreByMonthLevel: [],
-      sentiment: { positive: 0, neutral: 0, negative: 0, unscored: 0 },
     },
     recentActivity: [],
   });
@@ -133,7 +131,6 @@ test('dashboard summary preserves actual aggregate counts and distinct assignmen
       total_records: '15', approved: '8', pending: '4', rejected: '3',
       scored_records: '10', excellent_scores: '2', good_scores: '3',
       needs_improvement_scores: '4', non_compliant_scores: '1', average_quality_score: '72.8',
-      positive_sentiment: '5', neutral_sentiment: '2', negative_sentiment: '1', unscored_sentiment: '7',
     }],
     'FROM audit_logs': [{ id: 99, action: 'submission_reviewed', module: 'Submissions', result: 'success', actor_name: 'Admin' }],
   });
@@ -150,8 +147,7 @@ test('dashboard summary preserves actual aggregate counts and distinct assignmen
   assert.deepEqual(response.body.submissions.statusByMonth, [
     { month: '2026-10', approved: 3, pending: 2, rejected: 1 },
   ]);
-  assert.equal(response.body.submissions.sentiment.negative, 1);
-  assert.equal(response.body.submissions.sentiment.unscored, 7);
+  assert.equal(Object.hasOwn(response.body.submissions, 'sentiment'), false);
   assert.deepEqual(response.body.submissions.qualityScore, {
     scoredRecords: 10, excellent: 2, good: 3,
     needsImprovement: 4, nonCompliant: 1, average: 73,
@@ -192,7 +188,7 @@ test('dashboard summary preserves actual aggregate counts and distinct assignmen
   assert.match(submissionQuery.sql, /quality_score < 50/);
   assert.match(submissionQuery.sql, /submission_type = 'letter' AND LOWER\(status\) = 'approved'/);
   assert.match(submissionQuery.sql, /finalized_at IS NOT NULL/);
-  assert.match(submissionQuery.sql, /submission_type = 'letter' AND sentiment_score > 0/);
+  assert.doesNotMatch(submissionQuery.sql, /sentiment/i);
   const monthlyScoreQuery = captured.find((query) => query.sql.includes('FROM submissions s'));
   assert.match(monthlyScoreQuery.sql, /DATE_FORMAT\(s\.submitted_at, '%Y-%m'\)/);
   assert.match(monthlyScoreQuery.sql, /u\.year_level/);
@@ -217,7 +213,6 @@ test('dashboard summary returns an error when an aggregate query fails', async (
       total_records: 0, approved: 0, pending: 0, rejected: 0,
       scored_records: 0, excellent_scores: 0, good_scores: 0,
       needs_improvement_scores: 0, non_compliant_scores: 0, average_quality_score: null,
-      positive_sentiment: 0, neutral_sentiment: 0, negative_sentiment: 0, unscored_sentiment: 0,
     }],
     'FROM submissions s': [],
     'FROM audit_logs': [],

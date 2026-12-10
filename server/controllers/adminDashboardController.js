@@ -137,11 +137,7 @@ exports.getSummary = async (req, res) => {
         AND finalized_at IS NOT NULL AND quality_score >= 0 AND quality_score < 50 THEN 1 ELSE 0 END), 0) AS non_compliant_scores,
       AVG(CASE WHEN submission_type = 'letter' AND LOWER(status) = 'approved'
         AND scoring_version = 'distilbert_weighted_v1'
-        AND finalized_at IS NOT NULL AND quality_score BETWEEN 0 AND 100 THEN quality_score END) AS average_quality_score,
-      COALESCE(SUM(CASE WHEN submission_type = 'letter' AND sentiment_score > 0 THEN 1 ELSE 0 END), 0) AS positive_sentiment,
-      COALESCE(SUM(CASE WHEN submission_type = 'letter' AND sentiment_score = 0 THEN 1 ELSE 0 END), 0) AS neutral_sentiment,
-      COALESCE(SUM(CASE WHEN submission_type = 'letter' AND sentiment_score < 0 THEN 1 ELSE 0 END), 0) AS negative_sentiment,
-      COALESCE(SUM(CASE WHEN submission_type = 'letter' AND sentiment_score IS NULL THEN 1 ELSE 0 END), 0) AS unscored_sentiment
+        AND finalized_at IS NOT NULL AND quality_score BETWEEN 0 AND 100 THEN quality_score END) AS average_quality_score
     FROM submissions
   `;
 
@@ -295,12 +291,6 @@ exports.getSummary = async (req, res) => {
             ? 0
             : Number(row.average_quality_score),
         })),
-        sentiment: {
-          positive: toCount(submissions.positive_sentiment),
-          neutral: toCount(submissions.neutral_sentiment),
-          negative: toCount(submissions.negative_sentiment),
-          unscored: toCount(submissions.unscored_sentiment),
-        },
       },
       recentActivity: activityRows,
     });

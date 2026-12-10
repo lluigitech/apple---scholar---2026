@@ -17,7 +17,7 @@ import { downloadReportSummaryPdf } from '../../../utils/reportPdfExport';
  *   year_level|year, course, school, submitted_at|submittedAt, quality_score|qualityScore,
  *   quality_status|status ('accepted'|'medium_risk'|'high_risk'), review_status|staff_action|staffAction
  *   ('pending'|'approved'|'returned'|'rejected'), staff_comment, letter_content, generated_pdf_path, content_breakdown
- *   (JSON/object: paragraph, academic, self_improvement, family, difficulty), sentiment_label, sentiment_score
+ *   (JSON/object: paragraph, academic, self_improvement, family, difficulty)
  * POST ACTION_PATH(id) body: { action: 'approve' | 'return', comment }
  */
 const LIST_PATH = '/officer/reports/monthly-submissions';
@@ -95,11 +95,6 @@ const outlineBtn = { display: 'inline-flex', alignItems: 'center', gap: 8, minHe
 const filledBtn = c => ({ ...outlineBtn, justifyContent: 'center', background: c, color: '#fff', border: 'none', fontWeight: 700 });
 
 // ── Config ──
-const sentimentCfg = {
-  positive: { color: SAGE, label: 'Positive' },
-  neutral: { color: AMBER, label: 'Neutral' },
-  negative: { color: CLAY, label: 'Negative' },
-};
 const qualityCfg = {
   accepted: { color: SAGE, label: 'Quality Accepted' },
   medium_risk: { color: AMBER, label: 'Quality Medium Risk' },
@@ -132,14 +127,6 @@ const normQuality = v => {
 };
 const formatDate = v => (v ? new Date(v).toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' }) : '—');
 const wordCountOf = t => String(t || '').trim().split(/\s+/).filter(Boolean).length;
-const getSentiment = (label, score) => {
-  const l = String(label || '').toLowerCase();
-  const n = score === undefined || score === null || score === '' ? null : Number(score);
-  const s100 = n === null || Number.isNaN(n) ? null : (n >= -1 && n <= 1 ? Math.round((n + 1) * 50) : Math.round(Math.max(0, Math.min(100, n))));
-  const sentiment = ['positive', 'negative', 'neutral'].includes(l) ? l
-    : s100 === null ? null : s100 >= 70 ? 'positive' : s100 < 40 ? 'negative' : 'neutral';
-  return { sentiment, score: s100 };
-};
 const initialsOf = name => String(name || '?').split(/\s+/).map(n => n[0]).join('').slice(0, 2).toUpperCase();
 
 const mapRow = row => {
@@ -168,7 +155,6 @@ const mapRow = row => {
       : [];
   const q = pick(row, 'quality_score', 'qualityScore');
   const score = q === undefined ? null : Number(q);
-  const { sentiment, score: sScore } = getSentiment(pick(row, 'sentiment_label', 'sentimentLabel'), pick(row, 'sentiment_score', 'sentimentScore'));
   const quality = normQuality(pick(row, 'quality_status', 'qualityStatus', 'status'));
   const yl = pick(row, 'year_level', 'year');
   return {
@@ -180,9 +166,7 @@ const mapRow = row => {
     submittedRaw: pick(row, 'submitted_at', 'submittedAt'),
     submittedDate: formatDate(pick(row, 'submitted_at', 'submittedAt')),
     type: 'Monthly Progress Report',
-    score, quality, sentiment, sentimentScore: sScore,
-    letterClassification: cb?.primary_classification || cb?.experimental_classification || null,
-    sentimentKeywords: Array.isArray(row.sentiment_keywords) ? row.sentiment_keywords : [],
+    score, quality,
     pdfUrl: pick(row, 'letter_pdf_url', 'letterPdfUrl', 'generated_pdf_path', 'generatedPdfPath', 'letter_file_url', 'file_url') || null,
     review: normReview(pick(row, 'review_status', 'staff_action', 'staffAction')),
     comment: pick(row, 'staff_comment', 'staffComment') || null,
@@ -198,7 +182,7 @@ const mapRow = row => {
       { label: 'Minimum word count (300+)', met: wordCountOf(fullText) >= 300 },
       { label: 'Quality evaluation available', met: score !== null },
     ],
-    riskFlag: sentiment === 'negative' || quality === 'high_risk',
+    riskFlag: quality === 'high_risk',
   };
 };
 
@@ -245,18 +229,6 @@ const MetricCard = ({ label, children }) => (
     <p style={{ ...body, fontSize: '0.68rem', fontWeight: 700, letterSpacing: '0.05em', color: MUTED, marginBottom: 10 }}>{label}</p>{children}
   </div>
 );
-const SentimentGauge = ({ score, color }) => (
-  <div>
-    <div className="relative" style={{ height: 14, marginBottom: 2 }}>
-      <div className="absolute inset-x-0 bottom-0 overflow-hidden rounded-full" style={{ height: 6, background: RULE }}>
-        <div className="h-full rounded-full" style={{ width: `${score}%`, background: color }} />
-      </div>
-      <div className="absolute" style={{ left: `calc(${score}% - 5px)`, bottom: 4, width: 0, height: 0, borderLeft: '5px solid transparent', borderRight: '5px solid transparent', borderTop: `6px solid ${color}` }} />
-    </div>
-    <div className="flex justify-between" style={{ ...body, fontSize: '0.62rem', color: MUTED }}><span>0</span><span>50</span><span>100</span></div>
-  </div>
-);
-
 function PdfPages({ blob }) {
   const hostRef = useRef(null);
   const [state, setState] = useState('loading');
@@ -333,7 +305,6 @@ function ReviewModal({ letter, onClose, onDecide, initialMode = null }) {
   const [pdfErr, setPdfErr] = useState('');
   const [pdfBlob, setPdfBlob] = useState(null);
   const [showPdf, setShowPdf] = useState(false);
-  const sc = letter.sentiment ? sentimentCfg[letter.sentiment] : null;
   const qColor = letter.score === null ? MUTED : scoreColor(letter.score);
   const reasonMissing = mode === 'return' && !comment.trim();
   const canDecide = letter.review === 'pending';
@@ -430,13 +401,12 @@ function ReviewModal({ letter, onClose, onDecide, initialMode = null }) {
 
           <section>
             <SectionTitle icon={BarChart3}>Report evaluation</SectionTitle>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {[
                 ['Quality Score', letter.score === null ? '—' : `${letter.score}%`, letter.rubric.length ? `${letter.bodyScore} / 70 ${letter.scoringMethod} points` : 'No rubric data', qColor],
-                ['Sentiment', sc ? sc.label : '—', sc && letter.sentimentScore !== null ? `${letter.sentimentScore} / 100` : 'No sentiment data', sc?.color || MUTED],
                 ['Word Count', letter.wordCount, 'words', INK],
-              ].map(([label, value, sub, color], index) => (
-                <div key={label} className={index === 2 ? 'col-span-2 sm:col-span-1' : ''} style={{ background: BG, border: `1px solid ${RULE}`, borderRadius: 12, padding: '12px 14px' }}>
+              ].map(([label, value, sub, color]) => (
+                <div key={label} style={{ background: BG, border: `1px solid ${RULE}`, borderRadius: 12, padding: '12px 14px' }}>
                   <p style={{ ...body, fontSize: '0.64rem', fontWeight: 700, letterSpacing: '0.06em', color: MUTED, textTransform: 'uppercase' }}>{label}</p>
                   <p style={{ ...display, fontSize: '1.45rem', fontWeight: 700, color, lineHeight: 1.2, marginTop: 4 }}>{value}</p>
                   <p style={{ ...body, fontSize: '0.7rem', color: MUTED, marginTop: 2 }}>{sub}</p>
@@ -444,27 +414,6 @@ function ReviewModal({ letter, onClose, onDecide, initialMode = null }) {
               ))}
             </div>
 
-            {sc && letter.sentimentScore !== null && (
-              <div className="mt-3" style={{ border: `1px solid ${RULE}`, borderRadius: 12, padding: '12px 16px' }}>
-                <SentimentGauge score={letter.sentimentScore} color={sc.color} />
-                <p style={{ ...body, fontSize: '0.76rem', color: MUTED, marginTop: 8 }}>Overall: <strong style={{ color: sc.color }}>{sc.label}</strong></p>
-              </div>
-            )}
-
-            {letter.letterClassification && (
-              <div className="mt-3" style={{ border: `1px solid ${RULE}`, borderRadius: 12, background: `${AMBER}0a`, padding: '12px 16px' }}>
-                <p style={{ ...body, fontSize: '0.66rem', fontWeight: 700, letterSpacing: '0.06em', color: CLAY }}>AUTOMATED SENTIMENT · TF-IDF + LOGISTIC REGRESSION</p>
-                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <p style={{ ...body, fontSize: '0.78rem', color: INK }}>
-                    Sentiment: <strong>{letter.letterClassification.sentiment.label}</strong>
-                    <span style={{ color: MUTED }}> ({letter.letterClassification.sentiment.confidence_percent}% confidence)</span>
-                  </p>
-                </div>
-                <p style={{ ...body, fontSize: '0.7rem', color: MUTED, marginTop: 6 }}>
-                  Trained on synthetic examples; not human-validated. This advisory does not determine the score or trigger follow-up.
-                </p>
-              </div>
-            )}
           </section>
 
           <section>
@@ -497,17 +446,6 @@ function ReviewModal({ letter, onClose, onDecide, initialMode = null }) {
                       </div>))}
                   </div>
                 </MetricCard>
-                {letter.sentimentKeywords.length > 0 && (
-                  <MetricCard label="KEYWORDS">
-                    <div className="flex flex-wrap gap-1.5">
-                      {letter.sentimentKeywords.map((keyword, index) => {
-                        const word = typeof keyword === 'string' ? keyword : keyword.word;
-                        const type = typeof keyword === 'string' ? '' : keyword.type;
-                        const color = type === 'positive' ? SAGE : type === 'negative' ? CLAY : MUTED;
-                        return <span key={index} style={{ ...body, fontSize: '0.7rem', fontWeight: 600, padding: '3px 10px', borderRadius: 999, background: `${color}14`, color }}>{word}</span>;
-                      })}
-                    </div>
-                  </MetricCard>)}
               </div>
             </div>
           </section>
@@ -550,7 +488,7 @@ function ReviewModal({ letter, onClose, onDecide, initialMode = null }) {
 // ── CSV helpers ──
 const csvCell = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
-const DEFAULT_FILTERS = { search: '', yearLevel: 'all', sentiment: 'all', status: 'all' };
+const DEFAULT_FILTERS = { search: '', yearLevel: 'all', status: 'all' };
 const DEFAULT_PERIOD = '6m';
 
 // Defined outside the page component so it is not remounted on every render.
@@ -621,7 +559,6 @@ export default function MonthlyLetterReview({ assignedYearLevels = [], assignedY
     return rows.filter(r =>
       (!q || r.scholarName.toLowerCase().includes(q) || String(r.scholarId).toLowerCase().includes(q)) &&
       (filters.yearLevel === 'all' || r.yearLevel === filters.yearLevel) &&
-      (filters.sentiment === 'all' || r.sentiment === filters.sentiment) &&
       (filters.status === 'all' || r.review === filters.status));
   }, [rows, filters]);
 
@@ -635,7 +572,7 @@ export default function MonthlyLetterReview({ assignedYearLevels = [], assignedY
   const riskCount = rows.filter(r => r.riskFlag).length;
   const selected = rows.find(r => r.id === selectedId) || null;
 
-  const filtersActive = month !== '' || period !== DEFAULT_PERIOD || filters.search !== '' || filters.yearLevel !== 'all' || filters.sentiment !== 'all' || filters.status !== 'all';
+  const filtersActive = month !== '' || period !== DEFAULT_PERIOD || filters.search !== '' || filters.yearLevel !== 'all' || filters.status !== 'all';
   const resetFilters = () => { setFilters(DEFAULT_FILTERS); setPeriod(DEFAULT_PERIOD); setMonth(''); setPage(1); };
 
   // Isang decision workflow; ang modal ang nagpapakita ng error kapag nag-throw.
@@ -649,9 +586,9 @@ export default function MonthlyLetterReview({ assignedYearLevels = [], assignedY
   const openReview = (id, action = null) => { setSelectedId(id); setSelectedAction(action); };
 
   const exportCSV = () => {
-    const header = ['Scholar ID', 'Scholar Name', 'Submission Type', 'Submission Date', 'Completeness/Quality Score', 'Sentiment', 'Sentiment Score'];
+    const header = ['Scholar ID', 'Scholar Name', 'Submission Type', 'Submission Date', 'Completeness/Quality Score'];
     const data = filtered.map(r => [r.scholarId, r.scholarName, r.type, r.submittedDate,
-      r.score === null ? '' : `${r.score}%`, r.sentiment || '', r.sentimentScore === null ? '' : `${r.sentimentScore}/100`]);
+      r.score === null ? '' : `${r.score}%`]);
     const csv = [header, ...data].map(row => row.map(csvCell).join(',')).join('\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
     const a = document.createElement('a'); a.href = url; a.download = 'monthly_letter_review.csv'; a.click(); URL.revokeObjectURL(url);
@@ -672,7 +609,6 @@ export default function MonthlyLetterReview({ assignedYearLevels = [], assignedY
           studentId: row.scholarId,
           yearLevel: row.yearLevel,
           qualityScore: row.score,
-          sentiment: row.sentiment,
           submittedAt: row.submittedRaw,
         })),
       });
@@ -715,7 +651,7 @@ export default function MonthlyLetterReview({ assignedYearLevels = [], assignedY
         <KpiCard icon={Mail} label="Total Letters" value={loading ? '—' : rows.length} note="Submitted in the selected period" color={MAROON} />
         <KpiCard icon={Clock3} label="Pending Review" value={loading ? '—' : pendingCount} note="Waiting for an officer decision" color={AMBER} />
         <KpiCard icon={CheckCircle2} label="Approved" value={loading ? '—' : approvedCount} note="Accepted by an officer" color={SAGE} />
-        <KpiCard icon={AlertTriangle} label="Risk Flagged" value={loading ? '—' : riskCount} note="Negative sentiment or high-risk quality" color={CLAY} />
+        <KpiCard icon={AlertTriangle} label="Quality Risk Flags" value={loading ? '—' : riskCount} note="High-risk quality evaluations" color={CLAY} />
       </div>
 
       {/* ── Filters ── */}
@@ -790,8 +726,6 @@ export default function MonthlyLetterReview({ assignedYearLevels = [], assignedY
           <Select id="mlr-status" label="Review status" value={filters.status} onChange={v => setFilter('status', v)}
             options={[['all', 'All Statuses'], ['pending', 'Pending Review'], ['approved', 'Approved'], ['returned', 'Returned']]} />
 
-          <Select id="mlr-sent" label="Sentiment" value={filters.sentiment} onChange={v => setFilter('sentiment', v)}
-            options={[['all', 'All Sentiments'], ['positive', 'Positive'], ['neutral', 'Neutral'], ['negative', 'Negative']]} />
         </div>
       </section>
 
@@ -831,7 +765,7 @@ export default function MonthlyLetterReview({ assignedYearLevels = [], assignedY
               <table className="w-full" style={{ borderCollapse: 'collapse' }}>
                 <thead>
                   <tr>
-                    {['Scholar', 'Scholar ID', 'Quality score', 'Sentiment', 'Submitted', 'Status', 'Actions'].map(label => (
+                    {['Scholar', 'Scholar ID', 'Quality score', 'Submitted', 'Status', 'Actions'].map(label => (
                       <th key={label} scope="col" style={label === 'Actions' ? { ...thStyle, textAlign: 'right' } : thStyle}>{label}</th>
                     ))}
                   </tr>
@@ -839,11 +773,9 @@ export default function MonthlyLetterReview({ assignedYearLevels = [], assignedY
                 <tbody>
                   {loading ? Array.from({ length: 5 }).map((_, r) => (
                     <tr key={r} style={{ borderTop: `1px solid ${RULE}` }}>
-                      {Array.from({ length: 7 }).map((__, c) => <td key={c} style={tdStyle}><div className="h-2.5 w-4/5 animate-pulse rounded-full" style={{ background: '#EFE6D8' }} /></td>)}
+                      {Array.from({ length: 6 }).map((__, c) => <td key={c} style={tdStyle}><div className="h-2.5 w-4/5 animate-pulse rounded-full" style={{ background: '#EFE6D8' }} /></td>)}
                     </tr>
-                  )) : paged.map(r => {
-                    const sc = r.sentiment ? sentimentCfg[r.sentiment] : null;
-                    return (
+                  )) : paged.map(r => (
                       <tr key={r.id} className="mlr-row" onClick={() => openReview(r.id)} style={{ borderTop: `1px solid ${RULE}` }}>
                         <td style={tdStyle}>
                           <div className="flex items-center gap-3">
@@ -859,7 +791,6 @@ export default function MonthlyLetterReview({ assignedYearLevels = [], assignedY
                         </td>
                         <td style={{ ...tdStyle, ...mono, fontSize: '0.74rem', color: '#6b6058', whiteSpace: 'nowrap' }}>{r.scholarId}</td>
                         <td style={tdStyle}><ScoreBar score={r.score} /></td>
-                        <td style={tdStyle}>{sc ? <Pill color={sc.color}>{sc.label}</Pill> : <span style={{ color: MUTED }}>—</span>}</td>
                         <td style={{ ...tdStyle, fontSize: '0.78rem', color: '#7a6a62', whiteSpace: 'nowrap' }}>{r.submittedDate}</td>
                         <td style={tdStyle}><ReviewPill review={r.review} /></td>
                         <td style={tdStyle} onClick={e => e.stopPropagation()}>
@@ -879,8 +810,7 @@ export default function MonthlyLetterReview({ assignedYearLevels = [], assignedY
                           </div>
                         </td>
                       </tr>
-                    );
-                  })}
+                    ))}
                 </tbody>
               </table>
             </div>
@@ -893,9 +823,7 @@ export default function MonthlyLetterReview({ assignedYearLevels = [], assignedY
                   <div className="mt-3 h-2.5 w-3/4 animate-pulse rounded-full" style={{ background: '#EFE6D8' }} />
                   <div className="mt-3 h-2.5 w-2/3 animate-pulse rounded-full" style={{ background: '#EFE6D8' }} />
                 </div>
-              )) : paged.map(row => {
-                const sentiment = row.sentiment ? sentimentCfg[row.sentiment] : null;
-                return (
+              )) : paged.map(row => (
                   <article key={row.id} className="flex min-w-0 flex-col" style={{ border: `1px solid ${RULE}`, borderRadius: 12, padding: 14, background: '#fff' }}>
                     <div className="flex items-start gap-3">
                       <Avatar name={row.scholarName} size={40} />
@@ -910,7 +838,6 @@ export default function MonthlyLetterReview({ assignedYearLevels = [], assignedY
 
                     <div className="mt-3 flex flex-wrap items-center gap-2">
                       <ReviewPill review={row.review} />
-                      {sentiment && <Pill color={sentiment.color}>{sentiment.label}</Pill>}
                     </div>
 
                     <div className="mt-3 flex items-center justify-between gap-3" style={{ paddingTop: 12, borderTop: `1px solid ${RULE}` }}>
@@ -940,8 +867,7 @@ export default function MonthlyLetterReview({ assignedYearLevels = [], assignedY
                       </button>
                     </div>
                   </article>
-                );
-              })}
+                ))}
             </div>
           </>
         )}

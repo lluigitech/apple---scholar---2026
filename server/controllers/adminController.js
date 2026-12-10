@@ -1140,7 +1140,7 @@ exports.getComplianceSettings = (req, res) => {
     const sql = `SELECT id, min_compliance, allowed_missed,
         missed_submission_deduction, late_duty_deduction,
         absent_duty_deduction, late_submission_deduction,
-        negative_letter_deduction, quality_drop_deduction,
+        quality_drop_deduction,
         good_maintenance_bonus,
         missed_submission_grace_count,
         recovery_enabled, early_submission_bonus, consecutive_early_bonus,
@@ -1160,7 +1160,6 @@ exports.getComplianceSettings = (req, res) => {
                 late_duty_deduction: 2,
                 absent_duty_deduction: 10,
                 late_submission_deduction: 10,
-                negative_letter_deduction: 1,
                 quality_drop_deduction: 5,
                 good_maintenance_bonus: 5,
                 missed_submission_grace_count: 0,
@@ -1254,13 +1253,13 @@ exports.upsertComplianceSettings = (req, res) => {
             id, policy_version, min_compliance, allowed_missed,
             missed_submission_deduction, late_duty_deduction,
             absent_duty_deduction, late_submission_deduction,
-            negative_letter_deduction, quality_drop_deduction,
+            quality_drop_deduction,
             good_maintenance_bonus,
             missed_submission_grace_count, late_submission_grace_count,
             recovery_enabled, early_submission_bonus, consecutive_early_bonus,
             perfect_attendance_bonus, monthly_recovery_cap,
             updated_by
-        ) VALUES (1, 8, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+        ) VALUES (1, 8, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
             policy_version = 8,
             min_compliance = VALUES(min_compliance),
@@ -1269,7 +1268,6 @@ exports.upsertComplianceSettings = (req, res) => {
             late_duty_deduction = VALUES(late_duty_deduction),
             absent_duty_deduction = VALUES(absent_duty_deduction),
             late_submission_deduction = VALUES(late_submission_deduction),
-            negative_letter_deduction = 0,
             quality_drop_deduction = VALUES(quality_drop_deduction),
             good_maintenance_bonus = VALUES(good_maintenance_bonus),
             missed_submission_grace_count = VALUES(missed_submission_grace_count),
@@ -1290,7 +1288,6 @@ exports.upsertComplianceSettings = (req, res) => {
         parsedPenalties.late_duty_deduction,
         parsedPenalties.absent_duty_deduction,
         parsedPenalties.late_submission_deduction,
-        0,
         parsedPenalties.quality_drop_deduction,
         parsedPenalties.good_maintenance_bonus,
         0,
@@ -1622,8 +1619,7 @@ exports.getComplianceSummary = (req, res) => {
                 GROUP_CONCAT(DISTINCT CASE
                     WHEN submission_type = 'letter' AND submitted_at <= DATE_SUB(LAST_DAY(submitted_at), INTERVAL 7 DAY)
                     THEN DATE_FORMAT(submitted_at, '%Y-%m')
-                END ORDER BY DATE_FORMAT(submitted_at, '%Y-%m') SEPARATOR ',') AS early_submission_months,
-                SUM(CASE WHEN sentiment_label LIKE '%Negative%' THEN 1 ELSE 0 END) AS negative_letters
+                END ORDER BY DATE_FORMAT(submitted_at, '%Y-%m') SEPARATOR ',') AS early_submission_months
             FROM submissions
             WHERE scholar_id IN (${placeholders})
             GROUP BY scholar_id
@@ -1783,8 +1779,7 @@ exports.getMonthlySubmissions = (req, res) => {
             u.email,
             s.letter_content AS body,
             s.service_activity,
-            s.service_hours,
-            s.sentiment_label
+            s.service_hours
         FROM submissions s
         INNER JOIN users u ON u.scholar_id = s.scholar_id
         LEFT JOIN officer_year_level_assignments oya
@@ -1808,7 +1803,7 @@ exports.getMonthlySubmissions = (req, res) => {
         values.push(normalizeYearLevel(year_level));
     }
 
-    sql += ` GROUP BY s.id, s.submission_type, s.scholar_id, u.full_name, u.year_level, s.submitted_at, s.status, s.quality_score, s.quality_status, s.generated_pdf_path, u.email, s.letter_content, s.service_activity, s.service_hours, s.sentiment_label ORDER BY s.submitted_at DESC LIMIT 500`;
+    sql += ` GROUP BY s.id, s.submission_type, s.scholar_id, u.full_name, u.year_level, s.submitted_at, s.status, s.quality_score, s.quality_status, s.generated_pdf_path, u.email, s.letter_content, s.service_activity, s.service_hours ORDER BY s.submitted_at DESC LIMIT 500`;
 
     db.query(sql, values, (err, submissions) => {
         if (err) {

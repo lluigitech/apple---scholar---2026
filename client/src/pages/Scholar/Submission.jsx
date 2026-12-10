@@ -2,7 +2,7 @@ import { API_ORIGIN } from '../../utils/apiConfig.js';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import axios from 'axios';
 import {
-  Upload, CheckCircle, XCircle, Send, Bookmark,
+  Upload, CheckCircle, Send, Bookmark,
   ArrowLeft, Sparkles, FileText,
   User, History,
   Mail, GraduationCap, IdCard, Folder,
@@ -16,7 +16,7 @@ import ConfirmModal from '../../components/Scholar/SubmissionPage/ConfirmModal';
 import SubmittedView from '../../components/Scholar/SubmissionPage/SubmittedView';
 import SubmissionHistory from '../../components/Scholar/SubmissionPage/SubmissionHistory';
 import ScholarGrades from '../../components/Scholar/SubmissionPage/ScholarGrades';
-import { CHECKLIST, countWords, classifyQualityScore } from '../../utils/submissionScoring';
+import { CHECKLIST, countWords, classifyQualityScore, buildEvaluationSummary } from '../../utils/submissionScoring';
 import { uploadResumableFile } from '../../utils/resumableUpload';
 import { getEducationStage, hasEducationProgram } from '../../utils/educationStage';
 import { formatDateOnly, toDateInputValue } from '../../utils/dateOnly';
@@ -796,6 +796,7 @@ function Submission() {
     || Boolean(evalResult?.flagged)
     || Boolean(evalResult?.evaluationError)
     || !Number.isFinite(evalResult?.overallScore);
+  const evaluationSummary = buildEvaluationSummary(evalResult);
 
   const stickyBarStyle = {
     background: SURFACE, borderTop: `1px solid ${BORDER}`,
@@ -1142,66 +1143,106 @@ function Submission() {
 
                         <Panel title="CONTENT EVALUATION">
                           <p style={{ ...body, fontSize: '0.85rem', fontWeight: 700, color: INK }}>
-                            {Number(evalResult.contentScore || 0).toFixed(2)} / 75
+                            {evaluationSummary.scoreUnavailable ? 'N/A' : `${Number(evalResult.contentScore || 0).toFixed(2)} / 75`}
                           </p>
-                          <p style={{ ...body, fontSize: '0.68rem', color: MUTED, marginTop: 2 }}>DistilBERT multi-label classification</p>
-                          <div className="mt-2.5 space-y-2.5">
-                            {[
-                              ['academic', 'Academic updates', 45],
-                              ['difficulties', 'Difficulties or problems', 18.75],
-                              ['self_improvement', 'Self-improvement', 7.5],
-                              ['family', 'Family updates', 3.75],
-                            ].map(([key, label, max]) => {
-                              const category = evalResult.content_breakdown?.[key] || {};
-                              const score = Number(category.score || 0);
-                              return (
-                                <div key={key}>
-                                  <div className="flex items-center justify-between gap-2" style={{ ...body, fontSize: '0.74rem', color: MUTED }}>
-                                    <span>{label} · {category.present ? 'Detected' : 'Not detected'}</span>
-                                    <span style={{ fontWeight: 700, color: INK }}>{score.toFixed(2)} / {max}</span>
-                                  </div>
-                                  <MiniBar pct={(score / max) * 100} color={PRIMARY} />
-                                </div>
-                              );
-                            })}
-                          </div>
+                          {evaluationSummary.scoreUnavailable ? (
+                            <p style={{ ...body, fontSize: '0.72rem', color: MUTED, marginTop: 4 }}>
+                              Content classification was not completed; these categories have no score yet.
+                            </p>
+                          ) : (
+                            <>
+                              <p style={{ ...body, fontSize: '0.68rem', color: MUTED, marginTop: 2 }}>DistilBERT multi-label classification</p>
+                              <div className="mt-2.5 space-y-2.5">
+                                {[
+                                  ['academic', 'Academic updates', 45],
+                                  ['difficulties', 'Difficulties or problems', 18.75],
+                                  ['self_improvement', 'Self-improvement', 7.5],
+                                  ['family', 'Family updates', 3.75],
+                                ].map(([key, label, max]) => {
+                                  const category = evalResult.content_breakdown?.[key] || {};
+                                  const score = Number(category.score || 0);
+                                  return (
+                                    <div key={key}>
+                                      <div className="flex items-center justify-between gap-2" style={{ ...body, fontSize: '0.74rem', color: MUTED }}>
+                                        <span>{label} · {category.present ? 'Detected' : 'Not detected'}</span>
+                                        <span style={{ fontWeight: 700, color: INK }}>{score.toFixed(2)} / {max}</span>
+                                      </div>
+                                      <MiniBar pct={(score / max) * 100} color={PRIMARY} />
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </>
+                          )}
                         </Panel>
 
                         <Panel title="STRUCTURAL EVALUATION">
                           <p style={{ ...body, fontSize: '0.85rem', fontWeight: 700, color: INK }}>
-                            {Number(evalResult.ruleScore || 0).toFixed(2)} / 25
+                            {evaluationSummary.scoreUnavailable ? 'N/A' : `${Number(evalResult.ruleScore || 0).toFixed(2)} / 25`}
                           </p>
-                          <div className="mt-2.5 space-y-2.5">
-                            {[
-                              ['scholar_information', 'Scholar information', 5],
-                              ['paragraph_structure', 'Paragraph structure', 5],
-                              ['picture_documentation', 'Picture documentation', 10],
-                              ['picture_captions', 'Picture captions', 5],
-                            ].map(([key, label, max]) => {
-                              const criterion = evalResult.rule_breakdown?.[key] || {};
-                              const score = Number(criterion.score || 0);
-                              return (
-                                <div key={key}>
-                                  <div className="flex items-center justify-between gap-2" style={{ ...body, fontSize: '0.74rem', color: MUTED }}>
-                                    <span>{label}</span>
-                                    <span style={{ fontWeight: 700, color: INK }}>{score.toFixed(2)} / {max}</span>
+                          {evaluationSummary.scoreUnavailable ? (
+                            <p style={{ ...body, fontSize: '0.72rem', color: MUTED, marginTop: 4 }}>
+                              Structural scoring was not completed; these criteria have no score yet.
+                            </p>
+                          ) : (
+                            <div className="mt-2.5 space-y-2.5">
+                              {[
+                                ['scholar_information', 'Scholar information', 5],
+                                ['paragraph_structure', 'Paragraph structure', 5],
+                                ['picture_documentation', 'Picture documentation', 10],
+                                ['picture_captions', 'Picture captions', 5],
+                              ].map(([key, label, max]) => {
+                                const criterion = evalResult.rule_breakdown?.[key] || {};
+                                const score = Number(criterion.score || 0);
+                                return (
+                                  <div key={key}>
+                                    <div className="flex items-center justify-between gap-2" style={{ ...body, fontSize: '0.74rem', color: MUTED }}>
+                                      <span>{label}</span>
+                                      <span style={{ fontWeight: 700, color: INK }}>{score.toFixed(2)} / {max}</span>
+                                    </div>
+                                    <MiniBar pct={(score / max) * 100} color={PRIMARY} />
                                   </div>
-                                  <MiniBar pct={(score / max) * 100} color={PRIMARY} />
-                                </div>
-                              );
-                            })}
-                          </div>
+                                );
+                              })}
+                            </div>
+                          )}
                         </Panel>
 
-                        <Panel title="AUTOMATED FEEDBACK">
-                          {(evalResult.automated_feedback?.length > 0 || evalResult.missing_categories?.length > 0 || evalResult.missing_requirements?.length > 0) ? (
-                            <div className="space-y-1.5">
-                              {(evalResult.automated_feedback || []).map((feedback, index) => (
-                                <AlertStrip key={`${feedback.code || 'feedback'}-${index}`} color={WARNING}>{feedback.message}</AlertStrip>
+                        <Panel title="EVALUATION SUMMARY">
+                          <p style={{ ...body, fontSize: '0.76rem', color: MUTED, lineHeight: 1.5, marginBottom: 10 }}>
+                            {evaluationSummary.scoreUnavailable
+                              ? evaluationSummary.nextSteps[0]
+                              : `Your score combines content (${Number(evalResult.contentScore || 0).toFixed(2)} / 75) and letter structure (${Number(evalResult.ruleScore || 0).toFixed(2)} / 25). The breakdown above shows where points were earned or missed.`}
+                          </p>
+                          {!evaluationSummary.scoreUnavailable && (
+                            <div className="space-y-1.5 mb-3">
+                              <p style={{ ...body, fontSize: '0.72rem', color: MUTED, lineHeight: 1.5 }}>
+                                <strong style={{ color: INK }}>Content points:</strong> Each category earns its listed points when at least one paragraph meets that category’s AI cutoff. “Not detected” means no paragraph reached the cutoff; it does not prove that topic is absent.
+                              </p>
+                              <p style={{ ...body, fontSize: '0.72rem', color: MUTED, lineHeight: 1.5 }}>
+                                <strong style={{ color: INK }}>Structural points:</strong> Points are proportional to completed scholar information, up to 3 body paragraphs, 2 documentation photos, and 2 valid photo captions.
+                              </p>
+                            </div>
+                          )}
+                          {evaluationSummary.scoreReasons.length > 0 && (
+                            <div className="space-y-1.5 mb-2">
+                              <p style={{ ...body, fontSize: '0.74rem', fontWeight: 700, color: INK }}>Why points were missed</p>
+                              {evaluationSummary.scoreReasons.map(reason => (
+                                <AlertStrip key={reason} color={WARNING}>{reason}</AlertStrip>
                               ))}
                             </div>
-                          ) : (
-                            <AlertStrip color={SUCCESS}>All structural requirements and content categories are satisfied provisionally.</AlertStrip>
+                          )}
+                          {evaluationSummary.nextSteps.length > 0 ? (
+                            <div className="space-y-1.5">
+                              <p style={{ ...body, fontSize: '0.74rem', fontWeight: 700, color: INK }}>
+                                {evaluationSummary.scoreUnavailable ? 'What to do next' : 'What to complete or improve'}
+                              </p>
+                              {evaluationSummary.nextSteps.slice(evaluationSummary.scoreUnavailable ? 1 : 0).map(step => (
+                                <AlertStrip key={step} color={DANGER}>{step}</AlertStrip>
+                              ))}
+                            </div>
+                          ) : evaluationSummary.hasIssues ? null : (
+                            <AlertStrip color={SUCCESS}>No missing score criteria or checklist requirements were identified in this review.</AlertStrip>
                           )}
                           <p style={{ ...body, fontSize: '0.72rem', color: MUTED, marginTop: 8 }}>
                             Final scores will be verified by the server upon submission.
@@ -1223,17 +1264,6 @@ function Submission() {
                       </Panel>
                     )}
 
-                    <Panel title="SUBMISSION CHECKLIST">
-                      <div className="space-y-1.5">
-                        {(evalResult.checklist || []).map(({ item, passed }) => (
-                          <div key={item.id} className="flex items-start gap-2 rounded-lg px-3 py-2"
-                            style={{ background: passed ? `${SUCCESS}14` : `${DANGER}14`, border: `1px solid ${passed ? SUCCESS : DANGER}33` }}>
-                            {passed ? <CheckCircle size={14} style={{ color: SUCCESS, flexShrink: 0, marginTop: 1 }} /> : <XCircle size={14} style={{ color: DANGER, flexShrink: 0, marginTop: 1 }} />}
-                            <span style={{ ...body, fontSize: '0.78rem', fontWeight: 500, color: passed ? SUCCESS : DANGER, lineHeight: 1.4 }}>{item.label}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </Panel>
                   </div>
                 </div>
 

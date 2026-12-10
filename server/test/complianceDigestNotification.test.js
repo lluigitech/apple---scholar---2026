@@ -178,15 +178,10 @@ test('one-day-before compliance alert goes only to assigned officers with their 
   const riskEmailsBefore = sentEmails.filter(email => email.subject.includes('Repeated risk flag:')).length;
   const riskAlertRun = await sendComplianceAlerts();
   const newRiskEmails = sentEmails.filter(email => email.subject.includes('Repeated risk flag:'));
-  assert.equal(riskAlertRun.sent_count, 2);
-  assert.equal(newRiskEmails.length - riskEmailsBefore, 2);
-  assert.deepEqual(
-    newRiskEmails.slice(riskEmailsBefore).map(email => email.to).sort(),
-    ['admin@example.com', 'second-admin@example.com']
-  );
-  assert.ok(newRiskEmails.slice(riskEmailsBefore).every(email => email.html.includes('3')));
+  assert.equal(riskAlertRun.sent_count, 0);
+  assert.equal(newRiskEmails.length - riskEmailsBefore, 0);
 
   const duplicateRiskAlertRun = await sendComplianceAlerts();
   assert.equal(duplicateRiskAlertRun.sent_count, 0);
-  assert.equal(sentEmails.filter(email => email.subject.includes('Repeated risk flag:')).length, 2);
+  assert.equal(sentEmails.filter(email => email.subject.includes('Repeated risk flag:')).length, 0);
 });

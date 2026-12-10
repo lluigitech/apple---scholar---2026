@@ -140,14 +140,6 @@ const MiniLabel = ({ children }) => (
     <p style={{ ...sans, fontSize: '0.75rem', fontWeight: 600, color: MUTED }}>{children}</p>
 );
 
-const getSentimentColor = (label) => {
-    if (!label) return MUTED;
-    const l = label.toLowerCase();
-    if (l.includes('positive')) return SUCCESS;
-    if (l.includes('negative')) return DANGER;
-    return WARNING;
-};
-
 const getQualityColor = (score) => {
     if (score == null || !Number.isFinite(Number(score))) return MUTED;
     return Number(score) >= 70 ? SUCCESS : Number(score) >= 50 ? WARNING : DANGER;
@@ -540,7 +532,6 @@ const ScholarProfileView = () => {
                 Date: formatAdminDate(s.submitted_at),
                 Type: getSubmissionTypeLabel(s),
                 'Letter Quality Score': isLetterSubmission(s) ? s.quality_score : '',
-                Sentiment: isLetterSubmission(s) ? s.sentiment_label : '',
                 Status: s.status,
                 'Staff Comment': s.staff_comment || '',
                 'Service Activity': s.service_activity || '',
@@ -768,16 +759,6 @@ const ScholarProfileView = () => {
         { label: 'Consecutive submission recovery', points: riskBonuses.consecutiveEarly },
         { label: 'Perfect attendance recovery', points: riskBonuses.perfectAttendance },
     ].filter(item => Number(item.points) > 0);
-    const negativeSentimentMonthCount = flaggedRecord?.negative_sentiment_month_count == null
-        ? null
-        : Number(flaggedRecord.negative_sentiment_month_count);
-    const negativeSentimentConsecutiveMonths = flaggedRecord?.negative_sentiment_consecutive_months == null
-        ? null
-        : Number(flaggedRecord.negative_sentiment_consecutive_months);
-    const negativeSentimentSpreadMonthThreshold = Number(flaggedRecord?.negative_sentiment_spread_month_threshold) || 5;
-    const negativeSentimentConsecutiveMonthThreshold = Number(flaggedRecord?.negative_sentiment_consecutive_month_threshold) || 3;
-    const hasNegativeSentimentFlag = liveFlags.some(flag => String(flag.type || '').toLowerCase() === 'negative sentiment');
-
     const handleExportPdf = async () => {
         try {
             const { jsPDF } = await import('jspdf');
@@ -865,7 +846,6 @@ const ScholarProfileView = () => {
                     getSubmissionTypeLabel(submission),
                     `Status: ${displayValue(submission.status)}`,
                     ...(isLetter && submission.quality_score != null ? [`Letter quality: ${displayValue(submission.quality_score)}%`] : []),
-                    ...(isLetter ? [`Sentiment: ${displayValue(submission.sentiment_label)}`] : []),
                 ];
                 addText(details.join(' | '), { style: 'bold' });
                 if (submission.staff_comment) addText(`Staff Comment: ${submission.staff_comment}`, { size: 8, indent: 12 });
@@ -1131,7 +1111,7 @@ const ScholarProfileView = () => {
                             <Panel icon={FileText} title="Recent submissions" subtitle="Latest scholar uploads.">
                                 {submissions.length === 0 ? <EmptyNote>No submissions yet.</EmptyNote> : submissions.slice(0, 5).map((submission, index, list) => (
                                     <div key={submission.id} className="relative pl-5 pb-5 last:pb-0" style={{ borderLeft: index < list.length - 1 ? `1px solid ${BORDER}` : '1px solid transparent' }}>
-                                        <span className="absolute rounded-full" style={{ width: 8, height: 8, left: -4.5, top: 6, background: isLetterSubmission(submission) ? getSentimentColor(submission.sentiment_label) : BORDER }} />
+                                        <span className="absolute rounded-full" style={{ width: 8, height: 8, left: -4.5, top: 6, background: isLetterSubmission(submission) ? getQualityColor(submission.quality_score) : BORDER }} />
                                         <p style={{ ...sans, fontSize: '0.78rem', color: MUTED }}>{formatAdminDate(submission.submitted_at)}</p>
                                         <p style={{ ...sans, fontSize: '0.9rem', fontWeight: 600, color: INK, marginTop: 2 }}>{getSubmissionTypeLabel(submission)}</p>
                                         <div className="flex flex-wrap items-center gap-2 mt-1.5">
@@ -1452,7 +1432,7 @@ const ScholarProfileView = () => {
                                             </div>
                                             <div className="flex flex-wrap gap-2">
                                                 {isLetter && sub.quality_score != null && (
-                                                    <span className="px-2.5 py-1 rounded-full" style={{ ...numeric, fontSize: '0.75rem', fontWeight: 700, background: `${getSentimentColor(sub.sentiment_label)}14`, color: getSentimentColor(sub.sentiment_label) }}>
+                                                    <span className="px-2.5 py-1 rounded-full" style={{ ...numeric, fontSize: '0.75rem', fontWeight: 700, background: `${getQualityColor(sub.quality_score)}14`, color: getQualityColor(sub.quality_score) }}>
                                                         Letter Quality {sub.quality_score}%
                                                     </span>
                                                 )}
@@ -1598,33 +1578,6 @@ const ScholarProfileView = () => {
                                 </div>}
                         </Panel>
 
-                        <Panel icon={Shield} title="Negative Sentiment Review" subtitle="A separate review flag; negative sentiment does not deduct compliance points.">
-                            {negativeSentimentMonthCount == null || negativeSentimentConsecutiveMonths == null
-                                ? <EmptyNote>Sentiment review data is unavailable for this scholar.</EmptyNote>
-                                : <div className="flex flex-col gap-3">
-                                    <div className="flex items-center justify-between gap-3 rounded-xl p-3" style={{ background: BG, border: `1px solid ${BORDER}` }}>
-                                        <div>
-                                            <p style={{ ...sans, fontSize: '0.76rem', fontWeight: 600, color: INK }}>Negative months this account year</p>
-                                            <p style={{ ...sans, fontSize: '0.78rem', color: MUTED, marginTop: 2 }}>Distinct months with at least one negative letter</p>
-                                        </div>
-                                        <span style={{ ...numeric, fontSize: '0.78rem', fontWeight: 700, color: DANGER }}>
-                                            {negativeSentimentMonthCount}/{negativeSentimentSpreadMonthThreshold}
-                                        </span>
-                                    </div>
-                                    <div className="flex items-center justify-between gap-3 rounded-xl p-3" style={{ background: BG, border: `1px solid ${BORDER}` }}>
-                                        <div>
-                                            <p style={{ ...sans, fontSize: '0.76rem', fontWeight: 600, color: INK }}>Consecutive negative months</p>
-                                            <p style={{ ...sans, fontSize: '0.78rem', color: MUTED, marginTop: 2 }}>Longest consecutive monthly run this account year</p>
-                                        </div>
-                                        <span style={{ ...numeric, fontSize: '0.78rem', fontWeight: 700, color: DANGER }}>
-                                            {negativeSentimentConsecutiveMonths}/{negativeSentimentConsecutiveMonthThreshold}
-                                        </span>
-                                    </div>
-                                    <p style={{ ...sans, fontSize: '0.78rem', fontWeight: 600, color: hasNegativeSentimentFlag ? DANGER : SUCCESS }}>
-                                        {hasNegativeSentimentFlag ? 'Negative sentiment review flag active' : 'No negative sentiment review flag'}
-                                    </p>
-                                </div>}
-                        </Panel>
                     </div>
                 )}
 

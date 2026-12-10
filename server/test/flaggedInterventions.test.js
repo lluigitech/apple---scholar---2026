@@ -7,8 +7,6 @@ const compliancePath = require.resolve('../utils/complianceLogger');
 const assignmentsPath = require.resolve('../utils/officerAssignments');
 const fakeDb = { query: null };
 const injectedPaths = [];
-let predictedNegativeLetters = 0;
-let predictedNegativeMonths = '';
 let predictedCompliance = 100;
 let predictedMinimum = 76;
 let predictedAbsentDutyCount = 0;
@@ -25,7 +23,6 @@ const makeComplianceScore = () => ({
     lateDuty: { points: 0, lateCount: 0 },
     absentDuty: { points: 0, absentCount: predictedAbsentDutyCount },
     lateSubmission: { points: 0, daysSinceSubmission: 0, penalizedPeriods: 0 },
-    negativeLetter: { points: 0, negativeLetters: predictedNegativeLetters },
     qualityDrop: { points: 0, avgQuality: null },
     goodMaintenanceBonus: { points: 0 },
   },
@@ -35,7 +32,6 @@ const makeComplianceScore = () => ({
     avg_quality: null,
     attendance_rate: null,
     absent: predictedAbsentDutyCount,
-    negative_letters: predictedNegativeLetters,
     days_since_submission: 0,
     total_duties: predictedAbsentDutyCount,
     present: 0,
@@ -149,15 +145,9 @@ test('only below-minimum scores appear, with active issues retained as review de
     } else if (sql.includes('FROM compliance_settings')) {
       callback(null, [{}]);
     } else if (sql.includes('FROM submissions s')) {
-      assert.match(sql, /TIMESTAMPADD\(YEAR, TIMESTAMPDIFF\(YEAR, u\.created_at, CURRENT_TIMESTAMP\), u\.created_at\)/);
       assert.match(sql, /s\.submission_type = 'letter'/);
-      assert.match(sql, /AS negative_sentiment_months/);
-      callback(null, [{
-        scholar_id: 'SCH-1',
-        total_submissions: 5,
-        negative_letters: predictedNegativeLetters,
-        negative_sentiment_months: predictedNegativeMonths,
-      }]);
+      assert.doesNotMatch(sql, /sentiment|negative_letters/i);
+      callback(null, [{ scholar_id: 'SCH-1', total_submissions: 5 }]);
     } else if (sql.includes('FROM duty_attendance')) {
       callback(null, []);
     } else if (sql.includes('FROM grades')) {
@@ -170,33 +160,20 @@ test('only below-minimum scores appear, with active issues retained as review de
   predictedCompliance = 85;
   predictedMinimum = 76;
   predictedAbsentDutyCount = 3;
-  predictedNegativeLetters = 4;
-  predictedNegativeMonths = '2026-01,2026-03,2026-05,2026-07';
   const aboveMinimum = await invoke(flaggedController.getFlaggedScholars, { query: {} });
   assert.deepEqual(aboveMinimum.body, []);
 
-  predictedNegativeLetters = 5;
-  predictedNegativeMonths = '2026-01,2026-03,2026-05,2026-07,2026-09';
   predictedCompliance = 76;
   const atMinimum = await invoke(flaggedController.getFlaggedScholars, { query: {} });
   assert.deepEqual(atMinimum.body, []);
 
   predictedCompliance = 75;
-  const atSpreadThreshold = await invoke(flaggedController.getFlaggedScholars, { query: {} });
-  assert.equal(atSpreadThreshold.body.length, 1);
-  assert.equal(atSpreadThreshold.body[0].negative_sentiment_month_count, 5);
-  assert.equal(atSpreadThreshold.body[0].negative_sentiment_spread_month_threshold, 5);
-  assert.ok(atSpreadThreshold.body[0].flags.some(flag => flag.type === 'Negative Sentiment'));
-  assert.ok(atSpreadThreshold.body[0].flags.some(flag => flag.type === 'Absent Duty'));
-
-  predictedNegativeLetters = 3;
-  predictedNegativeMonths = '2026-12,2027-01,2027-02';
-  const atConsecutiveThreshold = await invoke(flaggedController.getFlaggedScholars, { query: {} });
-  assert.equal(atConsecutiveThreshold.body.length, 1);
-  assert.equal(atConsecutiveThreshold.body[0].negative_sentiment_consecutive_months, 3);
-  assert.equal(atConsecutiveThreshold.body[0].negative_sentiment_consecutive_month_threshold, 3);
-  assert.equal(atConsecutiveThreshold.body[0].overall_compliance, 75);
-  assert.equal(atConsecutiveThreshold.body[0].risk_score, 25);
+  const belowMinimum = await invoke(flaggedController.getFlaggedScholars, { query: {} });
+  assert.equal(belowMinimum.body.length, 1);
+  assert.equal(belowMinimum.body[0].overall_compliance, 75);
+  assert.equal(belowMinimum.body[0].risk_score, 25);
+  assert.ok(belowMinimum.body[0].flags.some(flag => flag.type === 'Absent Duty'));
+  assert.doesNotMatch(JSON.stringify(belowMinimum.body), /sentiment|negative_letters/i);
 });
 
 const invoke = (handler, req) => new Promise(resolve => {

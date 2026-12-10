@@ -247,22 +247,6 @@ const OfficerAnalytics = () => {
     }));
   }, [complianceSummary, selectedYearLevel]);
 
-  const sentimentDist = useMemo(() => {
-    const counts = { Positive: 0, Neutral: 0, Negative: 0 };
-    monthlySubs.forEach((sub) => {
-      const label = String(sub.sentimentLabel || 'Neutral').toLowerCase();
-      if (label.includes('negative')) counts.Negative += 1;
-      else if (label.includes('positive')) counts.Positive += 1;
-      else counts.Neutral += 1;
-    });
-    const total = monthlySubs.length || 1;
-    return [
-      { name: 'Positive', value: counts.Positive, color: SUCCESS },
-      { name: 'Neutral', value: counts.Neutral, color: WARNING },
-      { name: 'Negative', value: counts.Negative, color: DANGER },
-    ].map(item => ({ ...item, pct: Math.round((item.value / total) * 100) }));
-  }, [monthlySubs]);
-
   const completenessData = useMemo(() => {
     const checksByLabel = new Map();
 
@@ -290,14 +274,10 @@ const OfficerAnalytics = () => {
       const date = new Date(sub.submittedAt || sub.date);
       if (Number.isNaN(date.getTime())) return;
       const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-      if (!groups[key]) groups[key] = { month: key, submissions: 0, compliantCount: 0, sentimentPositive: 0, sentimentNeutral: 0, sentimentNegative: 0 };
+      if (!groups[key]) groups[key] = { month: key, submissions: 0, compliantCount: 0 };
       groups[key].submissions += 1;
       const qualityStatus = String(sub.status || '').toLowerCase();
       if (qualityStatus !== 'high-risk') groups[key].compliantCount += 1;
-      const sentiment = String(sub.sentimentLabel || 'Neutral').toLowerCase();
-      if (sentiment.includes('negative')) groups[key].sentimentNegative += 1;
-      else if (sentiment.includes('positive')) groups[key].sentimentPositive += 1;
-      else groups[key].sentimentNeutral += 1;
     });
 
     const sorted = Object.values(groups).sort((a, b) => a.month.localeCompare(b.month));
@@ -307,9 +287,6 @@ const OfficerAnalytics = () => {
         month: date.toLocaleString('en-US', { month: 'short', year: 'numeric' }),
         submissions: item.submissions,
         compliance: item.submissions ? Math.round((item.compliantCount / item.submissions) * 100) : 0,
-        sentimentPos: item.submissions ? Math.round((item.sentimentPositive / item.submissions) * 100) : 0,
-        sentimentNeg: item.submissions ? Math.round((item.sentimentNegative / item.submissions) * 100) : 0,
-        sentimentNeutral: item.submissions ? Math.round((item.sentimentNeutral / item.submissions) * 100) : 0,
       };
     });
   }, [monthlySubs]);
@@ -343,8 +320,8 @@ const OfficerAnalytics = () => {
   }, [monthlySubs]);
 
   const exportCSV = () => {
-    const rows = [['Month', 'Submissions', 'Compliance%', 'Positive%', 'Negative%', 'Neutral%']];
-    monthlyTrend.forEach(d => rows.push([d.month, String(d.submissions), String(d.compliance), String(d.sentimentPos), String(d.sentimentNeg), String(d.sentimentNeutral)]));
+    const rows = [['Month', 'Submissions', 'Compliance%']];
+    monthlyTrend.forEach(d => rows.push([d.month, String(d.submissions), String(d.compliance)]));
     const csv = rows.map(r => r.join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -475,8 +452,8 @@ const OfficerAnalytics = () => {
 
         {hasBody && (
           <>
-            {/* ── Row 1: trend + sentiment ── */}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+            {/* ── Monthly submission trend ── */}
+            <div className="grid grid-cols-1 gap-5">
               <ChartCard icon={TrendingUp} title="Monthly Submission Trends" description="Approved, pending, and rejected letters by month.">
                 {submissionStatusTrend.length === 0 ? <EmptyNote>No submissions in this period.</EmptyNote> : (
                   <div className="oa-chart-md" style={{ width: '100%', minWidth: 0 }}>
@@ -496,31 +473,6 @@ const OfficerAnalytics = () => {
                 )}
               </ChartCard>
 
-              <ChartCard icon={PieChartIcon} title="Sentiment Distribution" description="Sentiment analysis of submitted letters.">
-                {monthlySubs.length === 0 ? <EmptyNote>No letters in this period.</EmptyNote> : (
-                  <div className="flex flex-col items-center gap-4 sm:flex-row">
-                    <div className="oa-chart-sm relative w-full sm:w-3/5" style={{ minWidth: 0 }}>
-                      <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{ width: 300, height: 220 }}>
-                        <PieChart>
-                          <Pie data={sentimentDist} cx="50%" cy="50%" innerRadius={52} outerRadius={84} dataKey="pct" label={({ value }) => `${value}%`} labelLine={false}>
-                            {sentimentDist.map((e, i) => <Cell key={i} fill={e.color} />)}
-                          </Pie>
-                          <Tooltip contentStyle={tooltipStyle} />
-                        </PieChart>
-                      </ResponsiveContainer>
-                      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                        <span style={{ ...display, fontSize: '1.4rem', fontWeight: 700, color: PRIMARY, lineHeight: 1 }}>{monthlySubs.length}</span>
-                        <span style={{ ...sans, fontSize: '0.7rem', color: MUTED }}>Letters</span>
-                      </div>
-                    </div>
-                    <div className="w-full flex-1">
-                      {sentimentDist.map((item, i) => (
-                        <LegendRow key={item.name} first={i === 0} color={item.color} name={item.name} count={item.value} pct={item.pct} />
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </ChartCard>
             </div>
 
             {/* ── Row 2: status distribution + completeness + issues ── */}

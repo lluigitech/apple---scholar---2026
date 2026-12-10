@@ -37,8 +37,6 @@ const validSummary = {
         scholarRegistrations: -1,
         approvedReviews: 1,
         rejectedReviews: 0,
-        positiveSentimentSharePercentagePoints: 5,
-        negativeSentimentSharePercentagePoints: -5,
         approvalRatePercentagePoints: 10,
         attendanceRatePercentagePoints: null,
         averageScorePercentagePoints: 3,
@@ -47,7 +45,6 @@ const validSummary = {
     previousMonth: {
         month: previousMonth,
         scholarRegistrations: 2,
-        sentiment: { analyzedSubmissions: 1, positive: 1, neutral: 0, negative: 0 },
         submissionOutcomes: { accepted: 1, rejected: 0 },
         attendance: {
             available: true,
@@ -68,13 +65,6 @@ const validSummary = {
     },
     yearLevelDistribution: [{ yearLevel: 'Grade 9', scholars: 3 }],
     scholarGrowth: [{ month: currentMonth, registrations: 1 }],
-    sentiment: {
-        analyzedSubmissions: 2,
-        positive: 1,
-        neutral: 0,
-        negative: 1,
-        monthly: [{ month: currentMonth, positive: 1, neutral: 0, negative: 1 }],
-    },
     submissionOutcomes: { accepted: 2, rejected: 0 },
     requirements: { assigned: 4, submitted: 3, notSubmitted: 1, submissionRate: 75 },
     attendance: {
@@ -116,7 +106,10 @@ test('rejects malformed analytics summaries before calling Groq', async (t) => {
         yearLevel: 'Grade 7',
         analyticsSummary: {
             ...validSummary,
-            sentiment: { ...validSummary.sentiment, monthly: [{ month: 'not-a-month', positive: 1, neutral: 0, negative: 0 }] },
+            attendance: {
+                ...validSummary.attendance,
+                monthly: [{ ...validSummary.attendance.monthly[0], month: 'not-a-month' }],
+            },
         },
     });
 
@@ -189,7 +182,7 @@ test('sends only allowlisted aggregate analytics to Groq and returns the narrati
     let request;
     axios.post = async (url, body, options) => {
         request = { url, body, options };
-        return { data: { choices: [{ message: { content: 'Average compliance is 62%, with three active scholars. Continue monitoring sentiment and review outcomes as new data arrives.' } }] } };
+        return { data: { choices: [{ message: { content: 'Average compliance is 62%, with three active scholars. Continue monitoring review outcomes as new data arrives.' } }] } };
     };
 
     const response = await invoke({
@@ -207,7 +200,7 @@ test('sends only allowlisted aggregate analytics to Groq and returns the narrati
     });
 
     assert.equal(response.statusCode, 200);
-    assert.equal(response.body.recommendation, 'Average compliance is 62%, with three active scholars. Continue monitoring sentiment and review outcomes as new data arrives.');
+    assert.equal(response.body.recommendation, 'Average compliance is 62%, with three active scholars. Continue monitoring review outcomes as new data arrives.');
     assert.equal(request.url, 'https://api.groq.com/openai/v1/chat/completions');
     assert.equal(request.body.model, 'test-free-model');
     assert.match(request.body.messages[0].content, /English executive narrative/);

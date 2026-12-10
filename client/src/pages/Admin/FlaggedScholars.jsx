@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { getAdminPageSize } from '../../utils/adminPreferences';
 import {
-    AlertTriangle, Mail, TrendingDown, MessageSquare, UserX, Clock,
+    AlertTriangle, Mail, MessageSquare, UserX, Clock,
     Flag, Users, Bookmark, Search, Download, MoreVertical, Calendar, Eye,
     FileText, Home, X, ChevronLeft, ChevronRight,
 } from 'lucide-react';
@@ -100,8 +100,6 @@ const deriveMetrics = (scholar) => {
         : Math.max(0, 100 - riskScore);
     const deductions = scholar.deductions || {};
     const bonuses = scholar.bonuses || {};
-    const negativeSentimentSpreadMonthThreshold = Number(scholar.negative_sentiment_spread_month_threshold) || 5;
-    const negativeSentimentConsecutiveMonthThreshold = Number(scholar.negative_sentiment_consecutive_month_threshold) || 3;
     return {
         s,
         riskScore,
@@ -112,10 +110,6 @@ const deriveMetrics = (scholar) => {
             : riskScore,
         deductions,
         bonuses,
-        negativeSentimentMonthCount: Number(scholar.negative_sentiment_month_count) || 0,
-        negativeSentimentConsecutiveMonths: Number(scholar.negative_sentiment_consecutive_months) || 0,
-        negativeSentimentSpreadMonthThreshold,
-        negativeSentimentConsecutiveMonthThreshold,
         compliancePct: s.total_submissions > 0 ? Math.round((s.approved / s.total_submissions) * 100) : 0,
         hasGpa: s.gwa !== null && s.gwa !== undefined,
         flags: scholar.flags || [],
@@ -130,12 +124,12 @@ const csvCell = (value) => {
 };
 
 const exportCsv = (rows) => {
-    const header = ['Scholar ID', 'Name', 'Email', 'Year Level', 'Risk Level', 'Risk Score', 'Compliance Points', 'Attendance %', 'Negative Letters (Account Year)', 'Flags'];
+    const header = ['Scholar ID', 'Name', 'Email', 'Year Level', 'Risk Level', 'Risk Score', 'Compliance Points', 'Attendance %', 'Flags'];
     const lines = rows.map((sch) => {
         const m = deriveMetrics(sch);
         return [
             sch.scholar_id, sch.full_name, sch.email, sch.year_level ?? '', riskLabel(sch.risk_level), m.riskScore,
-            Math.round(m.overallCompliance), m.s.attendance_rate ?? '', m.s.negative_letters ?? 0,
+            Math.round(m.overallCompliance), m.s.attendance_rate ?? '',
             m.flags.map(f => f.description).join('; '),
         ].map(csvCell).join(',');
     });
@@ -247,16 +241,12 @@ const DetailsPanel = ({ scholar, tab, setTab, note, setNote, saved, savingNote, 
 
     const {
         s, riskScore, minCompliance, overallCompliance, totalDeduction, deductions, bonuses,
-        negativeSentimentMonthCount, negativeSentimentConsecutiveMonths,
-        negativeSentimentSpreadMonthThreshold, negativeSentimentConsecutiveMonthThreshold,
         compliancePct, hasGpa, flags, lastSubFormatted,
     } = deriveMetrics(scholar);
     const updated = lastUpdatedOf(scholar);
 
     const attendanceKnown = s.attendance_rate !== null && s.attendance_rate !== undefined && s.total_duties !== 0;
     const submissionsKnown = s.total_submissions > 0;
-    const negativeMonthProgress = Math.min(100, Math.round((negativeSentimentMonthCount / negativeSentimentSpreadMonthThreshold) * 100));
-    const negativeStreakProgress = Math.min(100, Math.round((negativeSentimentConsecutiveMonths / negativeSentimentConsecutiveMonthThreshold) * 100));
     const visibleIssues = showAllIssues ? flags : flags.slice(0, 3);
     const deductionRows = [
         {
@@ -357,12 +347,6 @@ const DetailsPanel = ({ scholar, tab, setTab, note, setNote, saved, savingNote, 
                                     <IndicatorRow label="Attendance"
                                         valueText={attendanceKnown ? `${s.attendance_rate}%` : 'N/A'}
                                         pct={attendanceKnown ? Number(s.attendance_rate) : null} color={qualityColor(s.attendance_rate)} />
-                                    <IndicatorRow label="Neg. months"
-                                        valueText={`${negativeSentimentMonthCount}/${negativeSentimentSpreadMonthThreshold}`}
-                                        pct={negativeMonthProgress} color={negativeSentimentMonthCount > 0 ? DANGER : SUCCESS} />
-                                    <IndicatorRow label="Neg. streak"
-                                        valueText={`${negativeSentimentConsecutiveMonths}/${negativeSentimentConsecutiveMonthThreshold}`}
-                                        pct={negativeStreakProgress} color={negativeSentimentConsecutiveMonths > 0 ? DANGER : SUCCESS} />
                                 </div>
                             </div>
                         </div>
@@ -499,22 +483,6 @@ const DetailsPanel = ({ scholar, tab, setTab, note, setNote, saved, savingNote, 
                                 </div>
                             ))}
                         </div>
-                        {(s.negative_letters || 0) > 0 ? (
-                            <div style={{ background: `${DANGER}0d`, border: `1px solid ${DANGER}40`, borderRadius: 14, padding: 14 }}>
-                                <p className="flex items-center gap-1.5 mb-1" style={{ ...sans, fontSize: '0.78rem', fontWeight: 700, color: DANGER }}>
-                                    <TrendingDown size={13} /> {s.negative_letters} Negative Sentiment {s.negative_letters === 1 ? 'Letter' : 'Letters'} This Account Year
-                                </p>
-                                <p style={{ ...sans, fontSize: '0.74rem', fontStyle: 'italic', color: '#8a5a62' }}>
-                                    A review flag starts at negative sentiment in {negativeSentimentSpreadMonthThreshold} different months or {negativeSentimentConsecutiveMonthThreshold} consecutive months this account year.
-                                </p>
-                            </div>
-                        ) : (
-                            <p style={{ ...sans, fontSize: '0.74rem', color: MUTED, fontStyle: 'italic' }}>
-                                {submissionsKnown
-                                    ? `No negative-sentiment letters recorded this account year. Review flag starts at ${negativeSentimentSpreadMonthThreshold} different months or ${negativeSentimentConsecutiveMonthThreshold} consecutive months.`
-                                    : 'No submissions to analyze for negative sentiment.'}
-                            </p>
-                        )}
                     </div>
                 )}
 

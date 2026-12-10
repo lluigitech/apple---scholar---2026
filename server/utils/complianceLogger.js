@@ -246,7 +246,7 @@ const getComplianceSettings = (callback) => {
             SELECT id, min_compliance, allowed_missed,
                 missed_submission_deduction, late_duty_deduction,
                 absent_duty_deduction, late_submission_deduction,
-                negative_letter_deduction, quality_drop_deduction,
+                quality_drop_deduction,
                 good_maintenance_bonus,
                 missed_submission_grace_count,
                 recovery_enabled, early_submission_bonus,
@@ -382,7 +382,6 @@ const calculateComplianceScore = ({
     const rawAverageQuality = sub?.avg_quality;
     const numericAverageQuality = rawAverageQuality == null ? null : Number(rawAverageQuality);
     const avgQuality = Number.isFinite(numericAverageQuality) ? Math.round(numericAverageQuality) : null;
-    const negativeLetters = Number(sub?.negative_letters || 0);
     const lastActivityDate = sub?.last_submission
         ? new Date(sub.last_submission)
         : accountCreatedAt ? new Date(accountCreatedAt) : null;
@@ -445,10 +444,6 @@ const calculateComplianceScore = ({
         penalizedPeriods: effectiveLatePeriods,
     };
 
-    // Negative sentiment remains available for review and reporting, but it is
-    // not a compliance deduction.
-    deductions.negativeLetter = { points: 0, negativeLetters };
-
     let qualityDropPoints = 0;
     if (avgQuality !== null && avgQuality < 50) {
         const delta = Math.max(0, 50 - avgQuality);
@@ -464,7 +459,6 @@ const calculateComplianceScore = ({
     const hasNoComplianceHistory = totalSubs === 0
         && totalDuties === 0
         && totalServiceHours === 0
-        && negativeLetters === 0
         && avgQuality === null
         && rawMissingTasks === 0
         && lateSubmissionPoints === 0;
@@ -511,7 +505,6 @@ const calculateComplianceScore = ({
                 lateDuty: { points: 0, lateCount: 0 },
                 absentDuty: { points: 0, absentCount: 0, attendanceRate: 0 },
                 lateSubmission: { points: 0, daysSinceSubmission, hasSubmission: false, latePeriods: 0, graceCount: 0, penalizedPeriods: 0 },
-                negativeLetter: { points: 0, negativeLetters: 0 },
                 qualityDrop: { points: 0, avgQuality: null },
                 goodMaintenanceBonus: { points: 0, averageQualityAndAttendance: null, totalSubs: 0, minimumSubmissions: GOOD_MAINTENANCE_MIN_SUBMISSIONS },
             },
@@ -521,7 +514,6 @@ const calculateComplianceScore = ({
                 avg_quality: avgQuality,
                 attendance_rate: attendanceRate,
                 absent: absentCount,
-                negative_letters: negativeLetters,
                 days_since_submission: daysSinceSubmission,
                 total_duties: totalDuties,
                 present: presentCount,
@@ -550,7 +542,6 @@ const calculateComplianceScore = ({
             avg_quality: avgQuality,
             attendance_rate: attendanceRate,
             absent: absentCount,
-            negative_letters: negativeLetters,
             days_since_submission: daysSinceSubmission,
             total_duties: totalDuties,
             present: presentCount,
@@ -580,7 +571,6 @@ const calculateCurrentCompliance = (scholarId, callback) => {
                         WHEN submission_type = 'letter' AND submitted_at <= DATE_SUB(LAST_DAY(submitted_at), INTERVAL 7 DAY)
                         THEN DATE_FORMAT(submitted_at, '%Y-%m')
                     END ORDER BY DATE_FORMAT(submitted_at, '%Y-%m') SEPARATOR ',') AS early_submission_months,
-                    SUM(CASE WHEN sentiment_label LIKE '%Negative%' THEN 1 ELSE 0 END) AS negative_letters
                 FROM submissions
                 WHERE scholar_id = ?
             `,

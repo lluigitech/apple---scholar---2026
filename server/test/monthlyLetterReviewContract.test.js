@@ -52,9 +52,7 @@ test('monthly letter list returns review and AI data within the officer assignme
       quality_status: 'accepted',
       quality_label: 'accepted',
       content_score: 57,
-      content_breakdown: '{"paragraph":6,"primary_classification":{"model_type":"TF-IDF + Logistic Regression","automated_estimate":true,"sentiment_score":0,"sentiment":{"label":"Neutral","confidence_percent":84},"academic_tone":{"label":"Formal","confidence_percent":72}}}',
-      sentiment_score: 0.4,
-      sentiment_label: 'positive',
+      content_breakdown: '{"paragraph":6,"primary_classification":{"model_type":"TF-IDF + Logistic Regression","automated_estimate":true,"academic_tone":{"label":"Formal","confidence_percent":72}}}',
       review_status: 'pending',
       staff_comment: null,
       submitted_at: '2026-04-12 10:00:00',
@@ -82,8 +80,8 @@ test('monthly letter list returns review and AI data within the officer assignme
   const contentBreakdown = JSON.parse(response.body[0].content_breakdown);
   assert.equal(contentBreakdown.primary_classification.model_type, 'TF-IDF + Logistic Regression');
   assert.equal(contentBreakdown.primary_classification.automated_estimate, true);
-  assert.equal(contentBreakdown.primary_classification.sentiment.label, 'Neutral');
   assert.equal(contentBreakdown.primary_classification.academic_tone.label, 'Formal');
+  assert.doesNotMatch(JSON.stringify(response.body), /sentiment/i);
   assert.equal(response.body[0].staffAction, null);
   assert.equal(response.body[0].photos[0].description, 'Activity');
   assert.deepEqual(response.body[0].checklistResults.map(({ label }) => label), [

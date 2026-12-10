@@ -558,8 +558,6 @@ exports.getLetters = async (req, res) => {
             s.quality_status,
             s.content_score,
             s.content_breakdown,
-            s.sentiment_score,
-            s.sentiment_label,
             s.status,
             s.officer_comment AS staff_comment,
             s.finalized_at,
@@ -597,8 +595,6 @@ exports.submitCompliance = async (req, res) => {
         course,
         track_strand,
         school,
-        sentiment_score,
-        sentiment_label,
         service_activity,
         service_hours,
         service_date,
@@ -784,8 +780,6 @@ exports.submitCompliance = async (req, res) => {
             course: normalizeSubmissionValue(course),
             track_strand: normalizeSubmissionValue(track_strand),
             school: normalizeSubmissionValue(school),
-            sentiment_score: resolvedType === 'letter' ? null : normalizeSubmissionValue(sentiment_score),
-            sentiment_label: resolvedType === 'letter' ? null : normalizeSubmissionValue(sentiment_label),
             content_score: null,
             content_breakdown: null,
             scoring_version: null,
@@ -812,7 +806,6 @@ exports.submitCompliance = async (req, res) => {
             quality_status: resolvedType === 'letter' ? normalizeQualityStatus(normalizeSubmissionValue(quality_status)) : null,
         };
 
-        let contentPrediction = null;
         if (resolvedType === 'letter' && normalizedPayload.letter_content) {
             if (authoritativeLetterEvaluation) {
                 const evaluation = authoritativeLetterEvaluation;
@@ -850,21 +843,19 @@ exports.submitCompliance = async (req, res) => {
             // fail to insert at all if the column has no default / is NOT NULL).
             const sql = `
                 INSERT INTO submissions (
-                    scholar_id, submission_type, letter_content, sentiment_score, sentiment_label,
-                    content_score, content_breakdown, scoring_version, rule_score, rule_breakdown,
+                    scholar_id, submission_type, letter_content, content_score, content_breakdown,
+                    scoring_version, rule_score, rule_breakdown,
                     missing_categories, missing_requirements, paragraph_results, requirements_complete,
                     evaluation_authority, evaluation_breakdown, quality_label,
                     report_card_path, cor_path, service_activity, service_hours,
-                    service_date, quality_score, quality_status, status, officer_comment, needs_followup
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    service_date, quality_score, quality_status, status, officer_comment
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `;
 
             db.query(sql, [
                 normalizedPayload.scholar_id,
                 normalizedPayload.submission_type,
                 normalizedPayload.letter_content,
-                normalizedPayload.sentiment_score,
-                normalizedPayload.sentiment_label,
                 normalizedPayload.content_score,
                 normalizedPayload.content_breakdown,
                 normalizedPayload.scoring_version,
@@ -886,7 +877,6 @@ exports.submitCompliance = async (req, res) => {
                 normalizedPayload.quality_status,
                 'pending',   // status - always starts fresh, regardless of any earlier rejected row
                 null,        // officer_comment - always starts empty, old officer feedback stays only on the old row
-                contentPrediction?.sentiment_score === -1 ? 1 : 0,
             ], (err, result) => {
                     if (err) {
                         console.error('DB error saving submission:', err);
@@ -1500,8 +1490,6 @@ exports.getScholarSubmissions = (req, res) => {
                     id: row.id,
                     submission_type: row.submission_type,
                     letter_content: row.letter_content,
-                    sentiment_score: row.sentiment_score,
-                    sentiment_label: row.sentiment_label,
                     report_card_path: row.report_card_path,
                     cor_path: row.cor_path,
                     generated_pdf_path: row.generated_pdf_path,

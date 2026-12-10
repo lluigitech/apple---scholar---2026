@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
-import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LabelList } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LabelList } from "recharts";
 import { Download, Users, AlertTriangle, MessageSquareText, ShieldCheck, CalendarCheck, Trophy } from "lucide-react";
 import { formatAdminMonth } from '../../utils/adminPreferences';
 import AdminPageHeader from '../../components/Admin/AdminPageHeader';
@@ -117,14 +117,6 @@ const LevelYTick = ({ x, y, payload }) => {
 const shortMonth = (value) => String(value).split(' ')[0];
 
 const SCHOLAR_CHART_MIN_COL = 72; // px reserved per populated year level before the plot scrolls
-
-const getSentimentBucket = (value) => {
-  const label = String(value || "").trim().toLowerCase();
-  if (label.includes("negative")) return "negative";
-  if (label.includes("positive")) return "positive";
-  if (label.includes("neutral")) return "neutral";
-  return null;
-};
 
 const getAuthHeaders = () => ({ headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } });
 
@@ -279,21 +271,6 @@ const Group = ({ title, subtitle, children }) => (
     </div>
     {children}
   </section>
-);
-
-// ── Donut legend — dot, label, share ─────────────────────────────
-const DonutLegend = ({ items }) => (
-  <ul className="mt-3" style={{ borderTop: `1px solid ${BORDER}` }}>
-    {items.map((it, i) => (
-      <li key={it.label} className="flex items-center justify-between py-2"
-        style={{ borderTop: i === 0 ? 'none' : `1px solid ${BORDER}`, ...sans, fontSize: '0.8rem' }}>
-        <span className="inline-flex items-center gap-2" style={{ color: INK }}>
-          <span className="rounded-full" style={{ width: 8, height: 8, background: it.color }} />{it.label}
-        </span>
-        <span style={{ fontWeight: 600, color: INK }}>{it.value}%</span>
-      </li>
-    ))}
-  </ul>
 );
 
 const AdminAnalytics = () => {
@@ -528,7 +505,7 @@ const AdminAnalytics = () => {
     return analytics.yearLevelData.filter((item) => item.level === selectedYearLevel);
   }, [analytics.yearLevelData, selectedYearLevel]);
 
-  // ── Year-level filter for submissions (sentiment, rejected, pending letters) ──
+  // ── Year-level filter for submissions ──
   const scholarLevelById = useMemo(() => {
     const map = new Map();
     analytics.users.forEach((user) => {
@@ -546,60 +523,6 @@ const AdminAnalytics = () => {
   const selectedMonthSubmissions = useMemo(() => filteredSubmissions.filter((submission) => (
     getMonthKey(submission.submitted_at || submission.created_at || submission.date) === selectedMonth
   )), [filteredSubmissions, selectedMonth]);
-
-  const filteredSentimentSubmissions = useMemo(() => filteredSubmissions.filter((sub) => (
-    String(sub.submission_type || "").toLowerCase() === "letter"
-    && getMonthKey(sub.submitted_at || sub.created_at || sub.date) === selectedMonth
-    && getSentimentBucket(sub.sentiment_label) !== null
-  )), [filteredSubmissions, selectedMonth]);
-
-  // Sentiment percentages are calculated only from analyzed letters submitted in the selected month.
-  const sentimentTrend = useMemo(() => {
-    const byMonth = {};
-    filteredSentimentSubmissions.forEach((sub) => {
-      const key = getMonthKey(sub.submitted_at || sub.created_at || sub.date);
-      if (!key) return;
-      if (!byMonth[key]) byMonth[key] = { month: key, positive: 0, neutral: 0, negative: 0 };
-      byMonth[key][getSentimentBucket(sub.sentiment_label)] += 1;
-    });
-    const item = byMonth[selectedMonth];
-    if (!item) return [];
-    const total = item.positive + item.neutral + item.negative;
-    return [{
-      monthKey: selectedMonth,
-      month: formatAdminMonth(new Date(`${selectedMonth}-01T12:00:00`), { month: 'short', year: 'numeric' }),
-      positive: Math.round((item.positive / total) * 100),
-      neutral: Math.round((item.neutral / total) * 100),
-      negative: Math.round((item.negative / total) * 100),
-      positiveCount: item.positive,
-      neutralCount: item.neutral,
-      negativeCount: item.negative,
-    }];
-  }, [filteredSentimentSubmissions, selectedMonth]);
-
-  const sentimentByYearLevel = useMemo(() => {
-    const buckets = {};
-    filteredSentimentSubmissions.forEach((sub) => {
-      const level = normalizeYearLevel(scholarLevelById.get(sub.scholar_id) || sub.year_level || "Unknown");
-      if (!buckets[level]) buckets[level] = { level, positive: 0, neutral: 0, negative: 0, total: 0 };
-      buckets[level][getSentimentBucket(sub.sentiment_label)] += 1;
-      buckets[level].total += 1;
-    });
-    return Object.values(buckets)
-      .sort((a, b) => {
-        const aIndex = yearLevelOrder.indexOf(a.level);
-        const bIndex = yearLevelOrder.indexOf(b.level);
-        return (aIndex < 0 ? yearLevelOrder.length : aIndex)
-          - (bIndex < 0 ? yearLevelOrder.length : bIndex)
-          || a.level.localeCompare(b.level, undefined, { numeric: true });
-      })
-      .map((item) => ({
-        level: item.level,
-        positive: item.total ? Math.round((item.positive / item.total) * 100) : 0,
-        neutral: item.total ? Math.round((item.neutral / item.total) * 100) : 0,
-        negative: item.total ? Math.round((item.negative / item.total) * 100) : 0,
-      }));
-  }, [filteredSentimentSubmissions, scholarLevelById]);
 
   const pendingLetterReviews = useMemo(() => (
     selectedMonthSubmissions.filter(isPendingLetterReview).length
@@ -921,18 +844,6 @@ const AdminAnalytics = () => {
       .sort((a, b) => b.pendingReviews - a.pendingReviews || b.activeScholars - a.activeScholars || a.name.localeCompare(b.name));
   }, [analytics.officerAssignments, analytics.submissions, analytics.users, selectedMonth, selectedYearLevel]);
 
-  const sentimentSummary = useMemo(() => {
-    const selectedMonthData = sentimentTrend[0];
-    if (!selectedMonthData) return { positive: 0, neutral: 0, negative: 0, total: 0 };
-    const total = selectedMonthData.positiveCount + selectedMonthData.neutralCount + selectedMonthData.negativeCount;
-    return {
-      positive: selectedMonthData.positive,
-      neutral: selectedMonthData.neutral,
-      negative: selectedMonthData.negative,
-      total,
-    };
-  }, [sentimentTrend]);
-
   const currentMonthScoring = useMemo(() => {
     const rows = analytics.qualityScoreByMonthLevel.filter((item) => (
       item.month === selectedMonth
@@ -952,16 +863,8 @@ const AdminAnalytics = () => {
   }, [analytics.qualityScoreByMonthLevel, selectedMonth, selectedYearLevel]);
 
   const previousMonthComparison = useMemo(() => {
-    const sentiment = { positive: 0, neutral: 0, negative: 0 };
     const submissionOutcomes = { accepted: 0, rejected: 0 };
     filteredSubmissions.forEach((submission) => {
-      const submittedMonth = getMonthKey(submission.submitted_at || submission.created_at || submission.date);
-      if (submittedMonth === previousMonthKey
-        && String(submission.submission_type || "").trim().toLowerCase() === "letter") {
-        const bucket = getSentimentBucket(submission.sentiment_label);
-        if (bucket) sentiment[bucket] += 1;
-      }
-
       const outcome = getReviewOutcome(submission.status);
       const reviewedMonth = getMonthKey(
         submission.reviewed_at || submission.approved_at || submission.returned_at
@@ -1002,11 +905,9 @@ const AdminAnalytics = () => {
       return getMonthKey(user.created_at) === previousMonthKey;
     }).length;
 
-    const analyzedSubmissions = sentiment.positive + sentiment.neutral + sentiment.negative;
     return {
       month: previousMonthKey,
       scholarRegistrations: registrations,
-      sentiment: { analyzedSubmissions, ...sentiment },
       submissionOutcomes,
       attendance: {
         available: !attendanceLoading && !attendanceError,
@@ -1038,12 +939,6 @@ const AdminAnalytics = () => {
   const selectedMonthRequirements = getRequirementSummary(submissionComplianceTrend[0]);
 
   const overallAnalyticsSummary = useMemo(() => {
-    const currentSentiment = sentimentTrend[0];
-    const sentimentCounts = {
-      positive: currentSentiment?.positiveCount || 0,
-      neutral: currentSentiment?.neutralCount || 0,
-      negative: currentSentiment?.negativeCount || 0,
-    };
     const currentOutcome = submissionOutcomeTrend[0];
     const currentAttendance = attendanceTrend[0];
     const currentGrowth = scholarGrowth[0];
@@ -1054,20 +949,10 @@ const AdminAnalytics = () => {
     const currentReviewOutcomeCount = (currentOutcome?.approved || 0) + (currentOutcome?.rejected || 0);
     const previousOutcomeCount = previousMonthComparison.submissionOutcomes.accepted
       + previousMonthComparison.submissionOutcomes.rejected;
-    const currentSentimentCount = sentimentCounts.positive + sentimentCounts.neutral + sentimentCounts.negative;
-    const previousSentimentCount = previousMonthComparison.sentiment.analyzedSubmissions;
     const comparisonDeltas = selectedMonthPeriodStatus === "upcoming" ? null : {
       scholarRegistrations: (currentGrowth?.total || 0) - previousMonthComparison.scholarRegistrations,
       approvedReviews: (currentOutcome?.approved || 0) - previousMonthComparison.submissionOutcomes.accepted,
       rejectedReviews: (currentOutcome?.rejected || 0) - previousMonthComparison.submissionOutcomes.rejected,
-      positiveSentimentSharePercentagePoints: getPercentagePointChange(
-        getPercentageShare(sentimentCounts.positive, currentSentimentCount),
-        getPercentageShare(previousMonthComparison.sentiment.positive, previousSentimentCount)
-      ),
-      negativeSentimentSharePercentagePoints: getPercentagePointChange(
-        getPercentageShare(sentimentCounts.negative, currentSentimentCount),
-        getPercentageShare(previousMonthComparison.sentiment.negative, previousSentimentCount)
-      ),
       approvalRatePercentagePoints: getPercentagePointChange(
         getPercentageShare(currentOutcome?.approved || 0, currentReviewOutcomeCount),
         getPercentageShare(previousMonthComparison.submissionOutcomes.accepted, previousOutcomeCount)
@@ -1110,11 +995,6 @@ const AdminAnalytics = () => {
       },
       yearLevelDistribution: [...levelTotals.entries()].map(([yearLevel, scholars]) => ({ yearLevel, scholars })),
       scholarGrowth: [{ month: selectedMonth, registrations: currentGrowth?.total || 0 }],
-      sentiment: {
-        analyzedSubmissions: sentimentCounts.positive + sentimentCounts.neutral + sentimentCounts.negative,
-        ...sentimentCounts,
-        monthly: [{ month: selectedMonth, ...sentimentCounts }],
-      },
       submissionOutcomes: {
         accepted: currentOutcome?.approved || 0,
         rejected: currentOutcome?.rejected || 0,
@@ -1174,12 +1054,10 @@ const AdminAnalytics = () => {
     scholarsPerLevelData,
     selectedSummaryTotals,
     selectedYearLevel,
-    sentimentTrend,
     submissionOutcomeTrend,
   ]);
   const hasAnalyticsData = overallAnalyticsSummary.overview.totalScholars > 0
     || overallAnalyticsSummary.overview.pendingLetterReviews > 0
-    || overallAnalyticsSummary.sentiment.analyzedSubmissions > 0
     || overallAnalyticsSummary.submissionOutcomes.accepted > 0
     || overallAnalyticsSummary.submissionOutcomes.rejected > 0
     || submissionComplianceTrend.some((item) => item.submitted || item.notSubmitted)
@@ -1188,7 +1066,6 @@ const AdminAnalytics = () => {
     || overallAnalyticsSummary.archiveRetention.total > 0
     || overallAnalyticsSummary.operations.activeOfficers > 0
     || previousMonthComparison.scholarRegistrations > 0
-    || previousMonthComparison.sentiment.analyzedSubmissions > 0
     || previousMonthComparison.submissionOutcomes.accepted > 0
     || previousMonthComparison.submissionOutcomes.rejected > 0
     || previousMonthComparison.attendance.records > 0
@@ -1228,20 +1105,6 @@ const AdminAnalytics = () => {
       previousMonthComparison.requirements.submissionRate
     );
 
-    const currentSentimentTotal = overallAnalyticsSummary.sentiment.analyzedSubmissions;
-    const previousSentimentTotal = previousMonthComparison.sentiment.analyzedSubmissions;
-    addRateChange(
-      "Positive sentiment share",
-      deltas.positiveSentimentSharePercentagePoints,
-      getPercentageShare(overallAnalyticsSummary.sentiment.positive, currentSentimentTotal),
-      getPercentageShare(previousMonthComparison.sentiment.positive, previousSentimentTotal)
-    );
-    addRateChange(
-      "Negative sentiment share",
-      deltas.negativeSentimentSharePercentagePoints,
-      getPercentageShare(overallAnalyticsSummary.sentiment.negative, currentSentimentTotal),
-      getPercentageShare(previousMonthComparison.sentiment.negative, previousSentimentTotal)
-    );
     addRateChange(
       "Review approval rate",
       deltas.approvalRatePercentagePoints,
@@ -1339,8 +1202,6 @@ const AdminAnalytics = () => {
   const earlyWarnings = useMemo(() => {
     const warnings = [];
     const activeSubmissions = (submissions) => submissions.filter((item) => !item.archived_at && !item.archive_at);
-    const negative = activeSubmissions(filteredSentimentSubmissions)
-      .filter((item) => getSentimentBucket(item.sentiment_label) === 'negative').length;
     const rejected = activeSubmissions(selectedMonthSubmissions)
       .filter((item) => String(item.status || '').trim().toLowerCase() === 'rejected').length;
     if (pendingLetterReviews) warnings.push({
@@ -1348,14 +1209,6 @@ const AdminAnalytics = () => {
       count: pendingLetterReviews,
       label: 'Pending letter reviews',
       detail: `${pendingLetterReviews} unarchived letter${pendingLetterReviews === 1 ? '' : 's'} are pending or under review.`,
-      action: 'View',
-      path: '/admin/reports',
-    });
-    if (negative) warnings.push({
-      type: 'negative-sentiment',
-      count: negative,
-      label: 'Negative-sentiment letters',
-      detail: `${negative} unarchived letter${negative === 1 ? '' : 's'} have negative sentiment.`,
       action: 'View',
       path: '/admin/reports',
     });
@@ -1369,11 +1222,11 @@ const AdminAnalytics = () => {
     });
     return warnings.length ? warnings : [{
       label: 'No Rule-Based Alerts Detected',
-      detail: 'No pending letter reviews, negative-sentiment letters, or unarchived rejected submissions for this selection.',
+      detail: 'No pending letter reviews or unarchived rejected submissions for this selection.',
       action: 'View',
       path: '/admin/reports',
     }];
-  }, [filteredSentimentSubmissions, selectedMonthSubmissions, pendingLetterReviews]);
+  }, [selectedMonthSubmissions, pendingLetterReviews]);
 
   const exportCsv = () => {
     const rows = [
@@ -1388,7 +1241,6 @@ const AdminAnalytics = () => {
       ['Active scholars', selectedSummaryTotals.total],
       ['Average compliance (%)', selectedSummaryTotals.avg ?? 'N/A'],
       ['Pending letter reviews', pendingLetterReviews],
-      ['Letters analyzed', filteredSentimentSubmissions.length],
       ['Attendance rate (%) - Present, Late, and Absent records', attendanceRateValue ?? 'N/A'],
       [],
       ['Scholars by year level'],
@@ -1419,13 +1271,6 @@ const AdminAnalytics = () => {
       ...attendanceTrend.map((item) => [
         item.month, item.present, item.late, item.absent, item.total,
         getAttendanceRate(item) ?? 'N/A',
-      ]),
-      [],
-      [`Letter sentiment - ${selectedMonth}`],
-      ['Month', 'Positive (%)', 'Neutral (%)', 'Negative (%)', 'Positive count', 'Neutral count', 'Negative count'],
-      ...sentimentTrend.map((item) => [
-        item.month, item.positive, item.neutral, item.negative,
-        item.positiveCount, item.neutralCount, item.negativeCount,
       ]),
       [],
       ['Archive retention'],
@@ -1549,7 +1394,7 @@ const AdminAnalytics = () => {
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
           <KpiCard icon={Users} label="Active scholars" value={selectedSummaryTotals.total} hint={selectedYearLevel === "all" ? "Current roster snapshot" : `${selectedYearLevel} · current snapshot`} color={PRIMARY} />
           <KpiCard icon={ShieldCheck} label="Average compliance" value={selectedSummaryTotals.avg === null ? '—' : `${selectedSummaryTotals.avg}%`} hint="Current compliance snapshot" color={SUCCESS} />
-          <KpiCard icon={MessageSquareText} label="Letters analyzed" value={filteredSentimentSubmissions.length} hint={`${selectedMonthLabel} · sentiment analyzed`} color={BRONZE} onClick={() => navigate('/admin/reports')} />
+          <KpiCard icon={MessageSquareText} label="Pending letter reviews" value={pendingLetterReviews} hint={`${selectedMonthLabel} · awaiting review`} color={BRONZE} onClick={() => navigate('/admin/reports')} />
           <KpiCard icon={CalendarCheck} label="Attendance rate" value={attendanceRate} hint={attendanceRateHint} color={SUCCESS} onClick={() => navigate('/admin/reports')} />
         </div>
 
@@ -1871,87 +1716,6 @@ const AdminAnalytics = () => {
             <EmptyState>No duty attendance records in {selectedMonthLabel}.</EmptyState>
           )}
         </ChartCard>
-        </Group>
-
-        <Group title="Correspondence sentiment" subtitle="Sentiment of analyzed scholar letters.">
-          <ChartCard
-            title="Sentiment overview"
-            subtitle={`Analyzed letter sentiment for ${selectedMonthLabel}.`}
-          >
-            {sentimentTrend.length === 0 ? (
-              <EmptyState>No analyzed letter sentiment data is available yet.</EmptyState>
-            ) : (
-              <div className="flex flex-col gap-8">
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 lg:gap-6">
-                  <div className="min-w-0 lg:col-span-2">
-                    <h4 style={{ ...serif, fontSize: '1rem', fontWeight: 600, color: INK, marginBottom: 10 }}>Monthly sentiment share</h4>
-                    <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
-                      <BarChart data={sentimentTrend} margin={CHART_MARGIN}>
-                        <CartesianGrid {...gridProps} />
-                        <XAxis dataKey="month" tick={axisStyle} stroke={BORDER} />
-                        <YAxis tick={axisStyle} stroke={BORDER} tickFormatter={(value) => `${value}%`} />
-                        <Tooltip contentStyle={tooltipStyle} formatter={(value, name) => [`${value}%`, name]} />
-                        <Legend wrapperStyle={legendStyle} />
-                        <Bar dataKey="positive" stackId="sentiment" fill={SUCCESS} name="Positive" />
-                        <Bar dataKey="neutral" stackId="sentiment" fill={WARNING} name="Neutral" />
-                        <Bar dataKey="negative" stackId="sentiment" fill={DANGER} name="Negative" />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-
-                  <div className="min-w-0 pt-6 border-t lg:pt-0 lg:pl-6 lg:border-t-0 lg:border-l" style={{ borderColor: BORDER }}>
-                    <h4 style={{ ...serif, fontSize: '1rem', fontWeight: 600, color: INK, marginBottom: 6 }}>Selected month</h4>
-                    {sentimentSummary.total ? (
-                      <>
-                        <ResponsiveContainer width="100%" height={170}>
-                          <PieChart>
-                            <Pie
-                              data={[
-                                { name: 'Positive', value: sentimentSummary.positive },
-                                { name: 'Neutral', value: sentimentSummary.neutral },
-                                { name: 'Negative', value: sentimentSummary.negative },
-                              ]}
-                              cx="50%" cy="50%" labelLine={false} innerRadius={48} outerRadius={76} paddingAngle={2} stroke={SURFACE} dataKey="value" nameKey="name"
-                            >
-                              {[SUCCESS, WARNING, DANGER].map((color, index) => <Cell key={index} fill={color} />)}
-                            </Pie>
-                            <Tooltip contentStyle={tooltipStyle} formatter={(value, name) => [`${value}%`, name]} />
-                          </PieChart>
-                        </ResponsiveContainer>
-                        <DonutLegend items={[
-                          { label: 'Positive', value: sentimentSummary.positive, color: SUCCESS },
-                          { label: 'Neutral', value: sentimentSummary.neutral, color: WARNING },
-                          { label: 'Negative', value: sentimentSummary.negative, color: DANGER },
-                        ]} />
-                      </>
-                    ) : (
-                      <EmptyState height={200}>No letters analyzed this month.</EmptyState>
-                    )}
-                  </div>
-                </div>
-
-                <div className="pt-6" style={{ borderTop: `1px solid ${BORDER}` }}>
-                  <h4 style={{ ...serif, fontSize: '1rem', fontWeight: 600, color: INK, marginBottom: 10 }}>By year level</h4>
-                  {sentimentByYearLevel.length ? (
-                    <ResponsiveContainer width="100%" height={Math.max(CHART_HEIGHT, sentimentByYearLevel.length * 56 + (isNarrow ? 50 : 0))}>
-                      <BarChart data={sentimentByYearLevel} layout="vertical" margin={{ top: 4, right: 12, left: 0, bottom: 0 }}>
-                        <CartesianGrid {...gridProps} horizontal={false} />
-                        <XAxis type="number" domain={[0, 100]} tick={axisStyle} stroke={BORDER} allowDecimals={false} tickFormatter={(value) => `${value}%`} />
-                        <YAxis type="category" dataKey="level" tick={levelYTick} stroke={BORDER} width={levelAxisWidth} />
-                        <Tooltip contentStyle={tooltipStyle} cursor={{ fill: `${PRIMARY}0A` }} formatter={(value, name) => [`${value}%`, name]} />
-                        <Legend wrapperStyle={legendStyle} />
-                        <Bar dataKey="positive" fill={SUCCESS} name="Positive" radius={[0, 4, 4, 0]} />
-                        <Bar dataKey="neutral" fill={WARNING} name="Neutral" radius={[0, 4, 4, 0]} />
-                        <Bar dataKey="negative" fill={DANGER} name="Negative" radius={[0, 4, 4, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  ) : (
-                    <EmptyState height={160}>No letters analyzed for this month and year level.</EmptyState>
-                  )}
-                </div>
-              </div>
-            )}
-          </ChartCard>
         </Group>
 
         <Group title="Operations" subtitle="Retention reminders and officer review workload.">

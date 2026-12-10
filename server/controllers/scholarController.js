@@ -437,7 +437,7 @@ exports.getComplianceStatus = (req, res) => {
         SELECT id, min_compliance, allowed_missed,
             missed_submission_deduction, late_duty_deduction,
             absent_duty_deduction, late_submission_deduction,
-            negative_letter_deduction, quality_drop_deduction,
+            quality_drop_deduction,
             good_maintenance_bonus,
             missed_submission_grace_count,
             recovery_enabled, early_submission_bonus,
@@ -475,8 +475,7 @@ exports.getComplianceStatus = (req, res) => {
                     GROUP_CONCAT(DISTINCT CASE
                         WHEN submission_type = 'letter' AND submitted_at <= DATE_SUB(LAST_DAY(submitted_at), INTERVAL 7 DAY)
                         THEN DATE_FORMAT(submitted_at, '%Y-%m')
-                    END ORDER BY DATE_FORMAT(submitted_at, '%Y-%m') SEPARATOR ',') AS early_submission_months,
-                    SUM(CASE WHEN sentiment_label LIKE '%Negative%' THEN 1 ELSE 0 END) AS negative_letters
+                    END ORDER BY DATE_FORMAT(submitted_at, '%Y-%m') SEPARATOR ',') AS early_submission_months
                 FROM submissions
                 WHERE scholar_id = ?
             `,
@@ -589,13 +588,6 @@ exports.getComplianceStatus = (req, res) => {
                                         ? 'No reports submitted yet for this term.'
                                         : `Your last report was submitted ${score.deductions.lateSubmission.daysSinceSubmission} day${score.deductions.lateSubmission.daysSinceSubmission === 1 ? '' : 's'} ago.`,
                                     severity: 'medium',
-                                });
-                            }
-                            if (score.deductions.negativeLetter.points > 0) {
-                                scholarFlags.push({
-                                    type: 'Letter Sentiment',
-                                    description: `You have ${score.deductions.negativeLetter.negativeLetters} letter${score.deductions.negativeLetter.negativeLetters === 1 ? '' : 's'} that need a more positive tone.`,
-                                    severity: 'low',
                                 });
                             }
                             if (score.deductions.qualityDrop.points > 0) {
@@ -901,7 +893,7 @@ exports.exportMyData = async (req, res) => {
         const scholarId = req.user.scholar_id;
         const [profile, submissions, grades, attendance, consent, requests] = await Promise.all([
             queryRows(`SELECT id, scholar_id, full_name, email, role, year_level, age, phone, address, course, track_strand, school, status, created_at FROM users WHERE id = ? AND role = 'scholar'`, [userId]),
-            queryRows(`SELECT id, submission_type, letter_content, sentiment_score, sentiment_label, report_card_path, cor_path, service_activity, service_hours, service_date, quality_score, quality_status, status, officer_comment, submitted_at, reviewed_at FROM submissions WHERE scholar_id = ? ORDER BY submitted_at DESC`, [scholarId]),
+            queryRows(`SELECT id, submission_type, letter_content, report_card_path, cor_path, service_activity, service_hours, service_date, quality_score, quality_status, status, officer_comment, submitted_at, reviewed_at FROM submissions WHERE scholar_id = ? ORDER BY submitted_at DESC`, [scholarId]),
             queryRows(`SELECT semester, academic_year, subject_name, units, grade, grade_scale, proof_path, verification_status, officer_comment, created_at FROM grades WHERE scholar_id = ? ORDER BY created_at DESC`, [scholarId]),
             queryRows(`SELECT da.duty_id, d.title AS duty, d.location, d.duty_date, da.status, da.method, da.marked_at, da.check_out_at, da.is_makeup FROM duty_attendance da LEFT JOIN duties d ON d.id = da.duty_id WHERE da.scholar_id = ? ORDER BY da.marked_at DESC`, [scholarId]),
             queryRows(`SELECT purpose, consented, consented_at, revoked_at FROM data_consents WHERE user_id = ? ORDER BY purpose`, [userId]),

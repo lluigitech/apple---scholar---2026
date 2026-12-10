@@ -47,5 +47,16 @@ disk is US$0.25/month. Prices can change and exclude tax and exchange fees.
 ## Local development
 
 Install dependencies with `pip install -r requirements.txt`, ensure the model
-is present in `server/model`, then run `python ml_api.py`. Local API-key
-authentication is optional; production requires the key.
+is present in `server/model`, then start the service in a separate terminal
+from the Node backend:
+
+```powershell
+Set-Location server\ml-service
+.\.venv\Scripts\python.exe ml_api.py
+```
+
+The local API listens on `127.0.0.1:5001` by default. Check
+`http://127.0.0.1:5001/health` and confirm it returns `"status":"online"`
+before running a letter evaluation. Set `HOST` or `PORT` only when your local
+setup requires a different bind address or port. Local API-key authentication
+is optional; production requires the key.

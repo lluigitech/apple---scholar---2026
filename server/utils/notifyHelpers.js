@@ -10,7 +10,6 @@ const {
     buildAnnouncementEmail,
     buildTaskAssignmentEmail,
     buildDeadlineReminderEmail,
-    buildRepeatedRiskEmail,
     buildUnsubmittedTaskSummaryEmail,
     buildTaskDeadlineSummaryEmail,
 } = require('./emailTemplates');
@@ -1080,48 +1079,6 @@ exports.sendComplianceAlerts = async () => {
             await logNotification({ recipient: task.creator_email, channel: 'email', type: 'task_deadline_summary', status: 'failed', detail: `${detail}:${String(sendErr)}` });
         }
     });
-
-    const risks = await queryDb(`
-        SELECT u.scholar_id, u.full_name, COUNT(s.id) AS negative_letters
-        FROM users u JOIN submissions s ON s.scholar_id = u.scholar_id
-        WHERE u.role = 'scholar' AND u.status = 'active' AND s.submission_type = 'letter'
-          AND s.sentiment_label LIKE '%Negative%' AND s.submitted_at >= DATE_SUB(NOW(), INTERVAL 90 DAY)
-        GROUP BY u.scholar_id, u.full_name HAVING COUNT(s.id) >= 3
-    `);
-    for (const risk of risks) {
-        const detail = `repeated-risk:${risk.scholar_id}:date:${today}`;
-        const text = `${risk.full_name || risk.scholar_id} has ${risk.negative_letters} negative correspondence flags in the last 90 days and needs follow-up.`;
-        const adminRecipients = staffRecipients.filter(recipient => recipient.role === 'admin');
-        await forEachConcurrent(adminRecipients, async (recipient) => {
-            try {
-                const existing = await queryDb(
-                    `SELECT id FROM notification_logs
-                     WHERE recipient = ? AND type = 'repeated_risk_flag' AND detail = ? AND status = 'sent'
-                     LIMIT 1`,
-                    [recipient.email, detail]
-                );
-                if (existing.length) return;
-
-                await transporter.sendMail({
-                    from: process.env.SMTP_FROM || process.env.SMTP_USER,
-                    to: recipient.email,
-                    subject: `Repeated risk flag: ${risk.full_name || risk.scholar_id}`,
-                    text,
-                    html: buildRepeatedRiskEmail({
-                        recipientName: recipient.full_name,
-                        scholarName: risk.full_name,
-                        scholarId: risk.scholar_id,
-                        negativeCount: risk.negative_letters,
-                        actionUrl: getPortalUrl('/admin/flagged'),
-                    }),
-                });
-                await logNotification({ scholar_id: risk.scholar_id, recipient: recipient.email, channel: 'email', type: 'repeated_risk_flag', status: 'sent', detail });
-                sentCount += 1;
-            } catch (sendErr) {
-                await logNotification({ scholar_id: risk.scholar_id, recipient: recipient.email, channel: 'email', type: 'repeated_risk_flag', status: 'failed', detail: `${detail}:${String(sendErr)}` });
-            }
-        });
-    }
 
     return { ok: true, sent_count: sentCount };
 };

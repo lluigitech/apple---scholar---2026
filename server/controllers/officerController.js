@@ -410,8 +410,7 @@ exports.getComplianceSummary = (req, res) => {
                 SUM(CASE WHEN status IN ('approved', 'archived') THEN 1 ELSE 0 END) AS approved,
                 SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected,
                 AVG(quality_score) AS avg_quality,
-                MAX(submitted_at) AS last_submission,
-                SUM(CASE WHEN sentiment_label LIKE '%Negative%' THEN 1 ELSE 0 END) AS negative_letters
+                MAX(submitted_at) AS last_submission
             FROM submissions
             WHERE scholar_id IN (${placeholders})
         `;
@@ -468,7 +467,6 @@ exports.getComplianceSummary = (req, res) => {
                         : 0;
 
                     const avgQuality      = sub?.avg_quality ? Math.round(sub.avg_quality) : 0;
-                    const negativeLetters = sub?.negative_letters || 0;
                     const totalSubs       = sub?.total_submissions || 0;
 
                     let riskScore = 0;
@@ -483,7 +481,6 @@ exports.getComplianceSummary = (req, res) => {
                     if (avgQuality < 40)      riskScore += 20;
                     else if (avgQuality < 60) riskScore += 10;
 
-                    riskScore += Math.min(negativeLetters * 5, 15);
                     if (totalSubs === 0) riskScore += 20;
                     riskScore = Math.min(riskScore, 100);
 
@@ -832,8 +829,6 @@ exports.getMonthlySubmissions = async (req, res) => {
                 s.requirements_complete,
                 s.evaluation_authority,
                 s.evaluation_breakdown,
-                s.sentiment_score,
-                s.sentiment_label,
                 s.status AS review_status,
                 s.officer_comment AS staff_comment,
                 s.submitted_at,
@@ -892,7 +887,6 @@ exports.getMonthlySubmissions = async (req, res) => {
                     date: row.service_date || row.submitted_at,
                     submittedAt: row.submitted_at,
                     reviewedAt: row.reviewed_at,
-                    sentimentLabel: row.sentiment_label || 'Neutral',
                     status: qualityStatusMap[qualityStatus] || 'pending',
                     qualityScore,
                     reportScore: qualityScore,

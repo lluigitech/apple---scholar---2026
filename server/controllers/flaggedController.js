@@ -7,28 +7,6 @@ const {
 const { applyOfficerYearLevelFilter } = require('../utils/officerAssignments');
 const nodemailer = require('nodemailer');
 
-const NEGATIVE_SENTIMENT_SPREAD_MONTH_THRESHOLD = 5;
-const NEGATIVE_SENTIMENT_CONSECUTIVE_MONTH_THRESHOLD = 3;
-
-const getNegativeSentimentMonthStats = (monthList) => {
-    const months = [...new Set(String(monthList || '')
-        .split(',')
-        .filter(month => /^\d{4}-(0[1-9]|1[0-2])$/.test(month)))].sort();
-    let longestStreak = 0;
-    let currentStreak = 0;
-    let previousMonthIndex = null;
-
-    months.forEach(month => {
-        const [year, monthNumber] = month.split('-').map(Number);
-        const monthIndex = year * 12 + monthNumber;
-        currentStreak = previousMonthIndex === monthIndex - 1 ? currentStreak + 1 : 1;
-        longestStreak = Math.max(longestStreak, currentStreak);
-        previousMonthIndex = monthIndex;
-    });
-
-    return { monthCount: months.length, longestStreak };
-};
-
 const normalizeAcademicGrade = (gradeScale, rawGrade) => {
     const gradeValue = Number(rawGrade);
     if (!Number.isFinite(gradeValue)) return null;
@@ -126,21 +104,8 @@ exports.getFlaggedScholars = (req, res) => {
                 GROUP_CONCAT(DISTINCT CASE
                     WHEN s.submission_type = 'letter' AND s.submitted_at <= DATE_SUB(LAST_DAY(s.submitted_at), INTERVAL 7 DAY)
                     THEN DATE_FORMAT(s.submitted_at, '%Y-%m')
-                END ORDER BY DATE_FORMAT(s.submitted_at, '%Y-%m') SEPARATOR ',') AS early_submission_months,
-                SUM(CASE
-                    WHEN s.submission_type = 'letter'
-                     AND s.sentiment_label LIKE '%Negative%'
-                     AND s.submitted_at >= TIMESTAMPADD(YEAR, TIMESTAMPDIFF(YEAR, u.created_at, CURRENT_TIMESTAMP), u.created_at)
-                    THEN 1 ELSE 0
-                END) AS negative_letters,
-                GROUP_CONCAT(DISTINCT CASE
-                    WHEN s.submission_type = 'letter'
-                     AND s.sentiment_label LIKE '%Negative%'
-                     AND s.submitted_at >= TIMESTAMPADD(YEAR, TIMESTAMPDIFF(YEAR, u.created_at, CURRENT_TIMESTAMP), u.created_at)
-                    THEN DATE_FORMAT(s.submitted_at, '%Y-%m')
-                END ORDER BY DATE_FORMAT(s.submitted_at, '%Y-%m') SEPARATOR ',') AS negative_sentiment_months
+                END ORDER BY DATE_FORMAT(s.submitted_at, '%Y-%m') SEPARATOR ',') AS early_submission_months
             FROM submissions s
-            JOIN users u ON u.scholar_id = s.scholar_id
             WHERE s.scholar_id IN (${placeholders})
             GROUP BY s.scholar_id
         `;
@@ -164,7 +129,7 @@ exports.getFlaggedScholars = (req, res) => {
         const settingsSql = `SELECT id, min_compliance, allowed_missed,
             missed_submission_deduction, late_duty_deduction,
             absent_duty_deduction, late_submission_deduction,
-            negative_letter_deduction, quality_drop_deduction,
+            quality_drop_deduction,
             good_maintenance_bonus,
             missed_submission_grace_count,
             recovery_enabled, early_submission_bonus,
@@ -179,7 +144,6 @@ exports.getFlaggedScholars = (req, res) => {
                 late_duty_deduction: 2,
                 absent_duty_deduction: 10,
                 late_submission_deduction: 10,
-                negative_letter_deduction: 1,
                 quality_drop_deduction: 5,
                 good_maintenance_bonus: 5,
                 missed_submission_grace_count: 0,
@@ -268,10 +232,6 @@ exports.getFlaggedScholars = (req, res) => {
                             });
                             const overallCompliance = score.overallCompliance;
                             const riskLevel = getComplianceRiskTier(overallCompliance);
-                            const negativeSentimentMonthStats = getNegativeSentimentMonthStats(sub?.negative_sentiment_months);
-                            const hasScatteredNegativeSentimentFlag = negativeSentimentMonthStats.monthCount >= NEGATIVE_SENTIMENT_SPREAD_MONTH_THRESHOLD;
-                            const hasConsecutiveNegativeSentimentFlag = negativeSentimentMonthStats.longestStreak >= NEGATIVE_SENTIMENT_CONSECUTIVE_MONTH_THRESHOLD;
-                            const hasNegativeSentimentFlag = hasScatteredNegativeSentimentFlag || hasConsecutiveNegativeSentimentFlag;
                             const flags = [];
 
                             const addFlag = (type, description, severity) => {
@@ -320,21 +280,6 @@ exports.getFlaggedScholars = (req, res) => {
                                 );
                             }
 
-                            if (hasNegativeSentimentFlag) {
-                                const sentimentFlagReasons = [];
-                                if (hasScatteredNegativeSentimentFlag) {
-                                    sentimentFlagReasons.push(`${negativeSentimentMonthStats.monthCount} different months`);
-                                }
-                                if (hasConsecutiveNegativeSentimentFlag) {
-                                    sentimentFlagReasons.push(`${negativeSentimentMonthStats.longestStreak} consecutive months`);
-                                }
-                                addFlag(
-                                    'Negative Sentiment',
-                                    `Negative sentiment detected in ${sentimentFlagReasons.join(' and ')} this account year; review the scholar's situation.`,
-                                    'medium'
-                                );
-                            }
-
                             if (score.deductions.qualityDrop.avgQuality !== null
                                 && score.deductions.qualityDrop.avgQuality < 50) {
                                 addFlag(
@@ -356,10 +301,6 @@ exports.getFlaggedScholars = (req, res) => {
                                 total_deduction: score.totalDeduction,
                                 deductions: score.deductions,
                                 bonuses: score.bonuses,
-                                negative_sentiment_month_count: negativeSentimentMonthStats.monthCount,
-                                negative_sentiment_consecutive_months: negativeSentimentMonthStats.longestStreak,
-                                negative_sentiment_spread_month_threshold: NEGATIVE_SENTIMENT_SPREAD_MONTH_THRESHOLD,
-                                negative_sentiment_consecutive_month_threshold: NEGATIVE_SENTIMENT_CONSECUTIVE_MONTH_THRESHOLD,
                                 risk_level:   riskLevel,
                                 flags,
                                 academic_status: academicStatus,
@@ -373,7 +314,6 @@ exports.getFlaggedScholars = (req, res) => {
                                     present:              score.stats.present,
                                     late:                 score.stats.late,
                                     absent:               score.stats.absent,
-                                    negative_letters:     score.stats.negative_letters,
                                     gwa: normalizedAcademicScore,
                                     min_compliance:        score.minComplianceNum,
                                     days_since_submission: score.stats.days_since_submission,

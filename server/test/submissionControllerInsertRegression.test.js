@@ -11,16 +11,12 @@ const match = controllerContent.match(/INSERT INTO submissions \([\s\S]*?\) VALU
 assert.ok(match, 'submission insert block should exist in the controller');
 
 const placeholderCount = (match[1].match(/\?/g) || []).length;
-assert.strictEqual(placeholderCount, 27, 'submission insert query must provide one placeholder for each insert column');
-assert.match(
-  controllerContent,
-  /contentPrediction\?\.sentiment_score === -1 \? 1 : 0/,
-  'submission insert should derive follow-up state from the available content prediction'
-);
+assert.strictEqual(placeholderCount, 24, 'submission insert query must provide one placeholder for each insert column');
+assert.doesNotMatch(controllerContent, /sentiment_score|sentiment_label|needs_followup/);
 assert.doesNotMatch(
   controllerContent,
   /prediction\?\.sentiment === -1/,
-  'submission insert must not reference an out-of-scope prediction variable'
+  'submission insert must not reference sentiment'
 );
 
 console.log('submissionController insert placeholder regression test passed');

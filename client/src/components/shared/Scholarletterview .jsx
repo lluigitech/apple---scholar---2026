@@ -86,13 +86,6 @@ const getQualityLabel = (status) => {
     return                               { label: 'Pending',     color: '#6b7280', bg: '#f3f4f6' };
 };
 
-const getSentimentStyle = (label) => {
-    if (!label) return { color: '#6b7280', bg: '#f3f4f6' };
-    if (label.includes('Positive')) return { color: '#15803d', bg: '#dcfce7' };
-    if (label === 'Neutral')        return { color: '#854d0e', bg: '#fef9c3' };
-    return                                 { color: '#991b1b', bg: '#fee2e2' };
-};
-
 const getStatusBadge = (status) => {
     if (status === 'approved') return { Icon: CheckCircle, color: '#15803d', bg: '#dcfce7', label: 'Approved'       };
     if (status === 'rejected') return { Icon: XCircle,     color: '#991b1b', bg: '#fee2e2', label: 'Rejected'       };
@@ -118,7 +111,7 @@ const getMediaItems = (submission) => {
  * Props:
  *   submission  — the full submission object from the API
  *                 (must include: letter_content, quality_score, quality_status,
- *                  sentiment_label, sentiment_score, status, submitted_at,
+ *                  status, submitted_at,
  *                  full_name, scholar_id / sid, year_level,
  *                  report_card_path, cor_path, media_paths, media_descriptions,
  *                  staff_comment)
@@ -129,7 +122,6 @@ const ScholarLetterView = ({ submission, onClose }) => {
 
     const mediaItems = getMediaItems(submission);
     const qualityInfo = getQualityLabel(submission.quality_status);
-    const sentimentStyle = getSentimentStyle(submission.sentiment_label);
     const statusBadge = getStatusBadge(submission.status);
     const StatusIcon = statusBadge.Icon;
 
@@ -209,17 +201,6 @@ const ScholarLetterView = ({ submission, onClose }) => {
                             <p style={{ fontFamily: "'DM Sans',sans-serif", fontSize: '1rem', fontWeight: 800, color: getQualityColor(submission.quality_score) }}>
                                 {submission.quality_score == null ? '—' : Math.round(Number(submission.quality_score) || 0)}/100
                             </p>
-                        </div>
-                        <div>
-                            <p style={{ fontFamily: "'DM Sans',sans-serif", fontSize: '0.65rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.07em' }}>
-                                Sentiment
-                            </p>
-                            <span
-                                className="text-xs font-bold px-2 py-0.5 rounded-lg inline-block mt-0.5"
-                                style={{ backgroundColor: sentimentStyle.bg, color: sentimentStyle.color }}
-                            >
-                                {submission.sentiment_label || 'N/A'}
-                            </span>
                         </div>
                         <div>
                             <p style={{ fontFamily: "'DM Sans',sans-serif", fontSize: '0.65rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.07em' }}>

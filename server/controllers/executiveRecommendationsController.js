@@ -44,7 +44,6 @@ const sanitizeAnalyticsSummary = (summary) => {
         overview,
         yearLevelDistribution,
         scholarGrowth,
-        sentiment,
         submissionOutcomes,
         attendance,
         scoring,
@@ -61,19 +60,12 @@ const sanitizeAnalyticsSummary = (summary) => {
                 || !isCountDelta(comparisonDeltas.scholarRegistrations)
                 || !isCountDelta(comparisonDeltas.approvedReviews)
                 || !isCountDelta(comparisonDeltas.rejectedReviews)
-                || !isPercentagePointDelta(comparisonDeltas.positiveSentimentSharePercentagePoints)
-                || !isPercentagePointDelta(comparisonDeltas.negativeSentimentSharePercentagePoints)
                 || !isPercentagePointDelta(comparisonDeltas.approvalRatePercentagePoints)
                 || !isPercentagePointDelta(comparisonDeltas.attendanceRatePercentagePoints)
                 || !isPercentagePointDelta(comparisonDeltas.averageScorePercentagePoints)
                 || !isPercentagePointDelta(comparisonDeltas.requirementSubmissionRatePercentagePoints))
         || !previousMonth || previousMonth.month !== getPreviousMonth(month)
         || !isCount(previousMonth.scholarRegistrations)
-        || !previousMonth.sentiment || !isCount(previousMonth.sentiment.analyzedSubmissions)
-        || !isCount(previousMonth.sentiment.positive) || !isCount(previousMonth.sentiment.neutral)
-        || !isCount(previousMonth.sentiment.negative)
-        || previousMonth.sentiment.analyzedSubmissions !== previousMonth.sentiment.positive
-            + previousMonth.sentiment.neutral + previousMonth.sentiment.negative
         || !previousMonth.submissionOutcomes || !isCount(previousMonth.submissionOutcomes.accepted)
         || !isCount(previousMonth.submissionOutcomes.rejected)
         || !previousMonth.attendance || typeof previousMonth.attendance.available !== 'boolean'
@@ -89,9 +81,6 @@ const sanitizeAnalyticsSummary = (summary) => {
         || !isCount(overview.activeScholars) || !isCount(overview.pendingLetterReviews)
         || !Array.isArray(yearLevelDistribution) || yearLevelDistribution.length > YEAR_LEVELS.size
         || !Array.isArray(scholarGrowth) || scholarGrowth.length !== 1
-        || !sentiment || !isCount(sentiment.analyzedSubmissions)
-        || !isCount(sentiment.positive) || !isCount(sentiment.neutral) || !isCount(sentiment.negative)
-        || !Array.isArray(sentiment.monthly) || sentiment.monthly.length !== 1
         || !submissionOutcomes || !isCount(submissionOutcomes.accepted) || !isCount(submissionOutcomes.rejected)
         || !attendance || typeof attendance.available !== 'boolean'
         || !isCount(attendance.records) || !isCount(attendance.present)
@@ -122,22 +111,6 @@ const sanitizeAnalyticsSummary = (summary) => {
     for (const item of scholarGrowth) {
         if (!item || item.month !== month || !isCount(item.registrations)) return null;
         safeScholarGrowth.push({ month: item.month, registrations: item.registrations });
-    }
-
-    const safeSentimentMonthly = [];
-    for (const item of sentiment.monthly) {
-        if (
-            !item || item.month !== month
-            || !isCount(item.positive) || !isCount(item.neutral) || !isCount(item.negative)
-        ) {
-            return null;
-        }
-        safeSentimentMonthly.push({
-            month: item.month,
-            positive: item.positive,
-            neutral: item.neutral,
-            negative: item.negative,
-        });
     }
 
     const safeAttendanceMonthly = [];
@@ -181,8 +154,6 @@ const sanitizeAnalyticsSummary = (summary) => {
             scholarRegistrations: comparisonDeltas.scholarRegistrations,
             approvedReviews: comparisonDeltas.approvedReviews,
             rejectedReviews: comparisonDeltas.rejectedReviews,
-            positiveSentimentSharePercentagePoints: comparisonDeltas.positiveSentimentSharePercentagePoints,
-            negativeSentimentSharePercentagePoints: comparisonDeltas.negativeSentimentSharePercentagePoints,
             approvalRatePercentagePoints: comparisonDeltas.approvalRatePercentagePoints,
             attendanceRatePercentagePoints: comparisonDeltas.attendanceRatePercentagePoints,
             averageScorePercentagePoints: comparisonDeltas.averageScorePercentagePoints,
@@ -191,12 +162,6 @@ const sanitizeAnalyticsSummary = (summary) => {
         previousMonth: {
             month: previousMonth.month,
             scholarRegistrations: previousMonth.scholarRegistrations,
-            sentiment: {
-                analyzedSubmissions: previousMonth.sentiment.analyzedSubmissions,
-                positive: previousMonth.sentiment.positive,
-                neutral: previousMonth.sentiment.neutral,
-                negative: previousMonth.sentiment.negative,
-            },
             submissionOutcomes: {
                 accepted: previousMonth.submissionOutcomes.accepted,
                 rejected: previousMonth.submissionOutcomes.rejected,
@@ -228,13 +193,6 @@ const sanitizeAnalyticsSummary = (summary) => {
         },
         yearLevelDistribution: safeYearLevelDistribution,
         scholarGrowth: safeScholarGrowth,
-        sentiment: {
-            analyzedSubmissions: sentiment.analyzedSubmissions,
-            positive: sentiment.positive,
-            neutral: sentiment.neutral,
-            negative: sentiment.negative,
-            monthly: safeSentimentMonthly,
-        },
         submissionOutcomes: {
             accepted: submissionOutcomes.accepted,
             rejected: submissionOutcomes.rejected,

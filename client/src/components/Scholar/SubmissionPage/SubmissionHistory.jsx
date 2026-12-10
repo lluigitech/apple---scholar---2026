@@ -72,7 +72,7 @@ const AlertStrip = ({ color, icon: Icon, title, children }) => (
 );
 
 // One card per submission — same underlying computations as before
-// (sentiment %, completeness, word count, missing-item heuristics),
+// (completeness, word count, missing-item heuristics),
 // now shown as a compact summary that expands for the full breakdown.
 const HistoryCard = ({ item, onResubmit, individualRank }) => {
     const [expanded, setExpanded] = useState(false);

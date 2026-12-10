@@ -8,8 +8,8 @@ import {
 import {
     Users, ShieldCheck, Megaphone,
     AlertTriangle, Clock,
-    ArrowRight, MessageSquare, CalendarDays,
-    ClipboardList, Settings, BarChart3, TrendingUp, UserPlus, Gauge, Trophy,
+    ArrowRight, CalendarDays,
+    ClipboardList, Settings, BarChart3, UserPlus, Gauge, Trophy,
 } from 'lucide-react';
 import { formatAdminDate, formatAdminMonth } from '../../utils/adminPreferences';
 import AdminNotifications from '../../components/Admin/AdminNotifications';
@@ -201,7 +201,6 @@ const AdminDashboard = () => {
     const [selectedScoringMonth, setSelectedScoringMonth] = useState('');
     const [qualityScoreAvailable, setQualityScoreAvailable] = useState(false);
     const [riskDistribution, setRiskDistribution] = useState([]);
-    const [sentimentBreakdown, setSentimentBreakdown] = useState([]);
 
     // UI-only: narrower chart axes / heights on phones.
     const [isNarrow, setIsNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 640);
@@ -269,11 +268,6 @@ const AdminDashboard = () => {
                 });
                 setRiskDistribution(riskLevels);
 
-                setSentimentBreakdown([
-                    { label: 'Positive', value: summary.submissions.sentiment.positive },
-                    { label: 'Neutral', value: summary.submissions.sentiment.neutral },
-                    { label: 'Negative', value: summary.submissions.sentiment.negative },
-                ]);
                 setRecentActivity(summary.recentActivity.map((item) => ({
                     id: item.id,
                     message: item.details?.trim() || String(item.action || 'System event').replace(/[_-]+/g, ' '),
@@ -378,8 +372,6 @@ const AdminDashboard = () => {
         return { background: `${SUCCESS}18`, color: SUCCESS };
     };
 
-    const sentimentColor = { Positive: SUCCESS, Neutral: WARNING, Negative: DANGER };
-
     const operationsCards = [
         { title: 'Announcements', icon: Megaphone, path: '/admin/announcements', action: 'View Announcements',
           desc: 'Manage published announcements and communications.', count: stats.activeAnnouncements },
@@ -436,8 +428,6 @@ const AdminDashboard = () => {
     const flaggedTotal = riskDistribution.reduce((sum, item) => sum + item.value, 0);
     const highRiskTotal = riskDistribution.find((item) => item.riskLevel === 'high')?.value || 0;
     const newScholarsTotal = scholarGrowth.reduce((sum, item) => sum + item.total, 0);
-    const lettersTotal = sentimentBreakdown.reduce((sum, item) => sum + item.value, 0);
-    const negativeLetters = sentimentBreakdown.find((item) => item.label === 'Negative')?.value || 0;
     const hasAverage = qualityScoreAvailable && selectedMonthScoredTotal > 0;
     const hasSubmissionStatusData = submissionStatusByMonth.some((month) =>
         SUBMISSION_STATUS_SERIES.some(({ key }) => month[key] > 0)
@@ -497,7 +487,7 @@ const AdminDashboard = () => {
                 )}
 
                 {/* ── 1. KPI strip — at-a-glance numbers ── */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4">
                     <KpiCard icon={AlertTriangle} color={DANGER} label="Flagged scholars" loading={loading}
                         value={flaggedTotal} note={`${highRiskTotal} high risk`} />
                     <KpiCard icon={Gauge} color={SUCCESS} label="Average letter score" loading={loading}
@@ -505,8 +495,6 @@ const AdminDashboard = () => {
                         note={hasAverage ? `${selectedMonthScoredTotal} scored this month` : 'No scored letters yet'} />
                     <KpiCard icon={UserPlus} color={PRIMARY} label="New scholars" loading={loading}
                         value={newScholarsTotal} note="Registered in the last 6 months" />
-                    <KpiCard icon={TrendingUp} color={WARNING} label="Negative letters" loading={loading}
-                        value={negativeLetters} note={`Out of ${lettersTotal} letters analysed`} />
                 </div>
 
                 {/* Operations shortcuts directly under the KPI strip. */}
@@ -685,8 +673,8 @@ const AdminDashboard = () => {
                             </ChartCard>
                         </div>
 
-                        {/* 2. Letter quality: Scoring + Sentiment */}
-                        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-3 sm:gap-5">
+                        {/* 2. Letter scoring */}
+                        <div className="grid grid-cols-1 gap-3 sm:gap-5">
                             <ChartCard
                                 icon={BarChart3}
                                 title="Scoring Status"
@@ -739,26 +727,6 @@ const AdminDashboard = () => {
                                 )}
                             </ChartCard>
 
-                            <ChartCard icon={MessageSquare} title="Sentiment" subtitle="Sentiment analysis of submitted letters.">
-                                {lettersTotal === 0 ? (
-                                    <EmptyState>No sentiment data yet.</EmptyState>
-                                ) : (
-                                    <ResponsiveContainer width="100%" height={chartHeight}>
-                                        <BarChart data={sentimentBreakdown} margin={{ top: 16, right: 12, left: -16, bottom: 0 }}>
-                                            <CartesianGrid {...gridProps} />
-                                            <XAxis dataKey="label" tick={axisStyle} stroke={BORDER} />
-                                            <YAxis tick={axisStyle} stroke={BORDER} allowDecimals={false} />
-                                            <Tooltip content={<ChartTooltip />} cursor={{ fill: `${BORDER}55` }} />
-                                            <Bar dataKey="value" name="Letters" radius={[6, 6, 0, 0]} maxBarSize={72}>
-                                                {sentimentBreakdown.map((entry) => (
-                                                    <Cell key={entry.label} fill={sentimentColor[entry.label]} />
-                                                ))}
-                                                <LabelList dataKey="value" position="top" style={{ ...axisStyle, fontWeight: 600, fill: INK }} />
-                                            </Bar>
-                                        </BarChart>
-                                    </ResponsiveContainer>
-                                )}
-                            </ChartCard>
                         </div>
 
                         {/* 3. Risk + scholar growth */}

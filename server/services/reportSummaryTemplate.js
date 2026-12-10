@@ -81,7 +81,6 @@ const buildReportSummaryHTML = ({
         <td>${escapeHtml(row.studentId || '—')}</td>
         <td>${escapeHtml(formatYearLevel(row.yearLevel))}</td>
         <td>${escapeHtml(row.qualityScore ?? '—')}</td>
-        <td>${escapeHtml(row.sentiment || '—')}</td>
         <td>${escapeHtml(formatDate(row.submittedAt))}</td>
       </tr>`).join('') : '';
   const attendanceRows = isAttendanceReport ? detailRows.map(row => `
@@ -337,9 +336,9 @@ const buildReportSummaryHTML = ({
         <thead><tr><th>SCHOLAR</th><th>STUDENT ID</th><th>ASSIGNED</th><th>COMPLETED</th><th>MISSING</th><th>PENDING</th></tr></thead>
         <tbody>${safeRows || '<tr><td colspan="6" class="empty">No task records available</td></tr>'}</tbody>
       </table>` : isMonthlyLetterReview ? `<table>
-        <colgroup><col style="width:20%"><col style="width:17%"><col style="width:13%"><col style="width:15%"><col style="width:15%"><col style="width:20%"></colgroup>
-        <thead><tr><th>SCHOLAR</th><th>STUDENT ID</th><th>YEAR LEVEL</th><th>QUALITY SCORE</th><th>SENTIMENT</th><th>SUBMITTED AT</th></tr></thead>
-        <tbody>${safeRows || '<tr><td colspan="6" class="empty">No monthly letters available</td></tr>'}</tbody>
+        <colgroup><col style="width:24%"><col style="width:20%"><col style="width:16%"><col style="width:18%"><col style="width:22%"></colgroup>
+        <thead><tr><th>SCHOLAR</th><th>STUDENT ID</th><th>YEAR LEVEL</th><th>QUALITY SCORE</th><th>SUBMITTED AT</th></tr></thead>
+        <tbody>${safeRows || '<tr><td colspan="5" class="empty">No monthly letters available</td></tr>'}</tbody>
       </table>` : isAttendanceReport ? `<table class="attendance-table">
         <colgroup><col style="width:14%"><col style="width:17%"><col style="width:9%"><col style="width:13%"><col style="width:13%"><col style="width:20%"><col style="width:14%"></colgroup>
         <thead><tr><th>SCHOLAR</th><th>STUDENT ID</th><th>GROUP</th><th>ASSIGNED OFFICER</th><th>DUTY</th><th>ATTENDANCE TIME</th><th>STATUS</th></tr></thead>

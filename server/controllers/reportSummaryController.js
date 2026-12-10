@@ -47,7 +47,6 @@ const exportReportSummaryPdf = async (req, res) => {
       course: row?.course ? String(row.course) : '',
       school: row?.school ? String(row.school) : '',
       qualityScore: row?.qualityScore !== undefined && row?.qualityScore !== null ? Number(row.qualityScore) : null,
-      sentiment: row?.sentiment ? String(row.sentiment) : '',
       period: row?.period ? String(row.period) : '',
       reviewStatus: row?.reviewStatus ? String(row.reviewStatus) : '',
       status: row?.status ? String(row.status) : '',

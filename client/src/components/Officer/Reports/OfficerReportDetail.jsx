@@ -11,7 +11,6 @@ import { MAROON, scoreColor, reportStatusBadge, staffActionBadge } from "./Repor
 // panel mirrors the Submission preview pane (Lora masthead, ruled
 // info grid), while the surrounding chrome matches the "Statistics
 // Bureau" tables it's opened from.
-const MAROON_DEEP = '#4f1620';
 const GOLD = '#b98b4e';
 const BG = '#F6EFE4';
 const CARD = '#fffdf8';
@@ -120,7 +119,6 @@ export default function OfficerReportDetail({ report, onClose, onAction, actionS
                 </div>
                 <div className="flex items-center gap-4">
                   <span style={{ ...body, fontSize: "0.7rem", color: MUTED }}>Quality: <b style={{ color: '#6b6058' }}>{qualityScore}/100</b></span>
-                  <span style={{ ...body, fontSize: "0.7rem", color: '#6b6058' }}>Sentiment: <b>{report.sentimentLabel || "Neutral"}</b></span>
                   <span style={{ ...body, fontSize: "0.7rem", color: MUTED }}>Checklist: <b style={{ color: '#6b6058' }}>{passedCount}/{(report.checklistResults || []).length} passed</b></span>
                 </div>
               </div>

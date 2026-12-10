@@ -1,7 +1,6 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 import { X } from 'lucide-react';
-import { Badge } from './CommonUI';
-import { qualityColor, sentimentBadge } from '../../../utils/submissionHelpers';
+import { qualityColor } from '../../../utils/submissionHelpers';
 
 // ── Apple Scholar Officer tokens (same as the Scholar Submissions page) ──
 const BG = '#F7F4EE';
@@ -37,7 +36,6 @@ const ReviewModal = ({ modal, decision, setDecision, feedback, setFeedback, savi
     if (!modal) return null;
 
     const qColor = qualityColor(modal.quality_score);
-    const sentiment = modal.sentiment_label ? sentimentBadge(modal.sentiment_label) : null;
     const submitColor = decision === 'approved' ? SUCCESS : DANGER;
 
     return (
@@ -79,14 +77,6 @@ const ReviewModal = ({ modal, decision, setDecision, feedback, setFeedback, savi
                                 {modal.quality_score}%
                             </p>
                         </div>
-                        {sentiment && (
-                            <div className="text-right">
-                                <p style={{ ...sectionLabel, marginBottom: 6 }}>Sentiment</p>
-                                <Badge bg={sentiment.bg} color={sentiment.color}>
-                                    {modal.sentiment_label}
-                                </Badge>
-                            </div>
-                        )}
                     </div>
 
                     {/* Letter */}

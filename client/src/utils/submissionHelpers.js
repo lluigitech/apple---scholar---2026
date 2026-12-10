@@ -10,13 +10,6 @@ export const statusBadge = (status) => {
     return map[status] || map.pending;
 };
 
-export const sentimentBadge = (label) => {
-    if (!label) return { bg: '#f1f5f9', color: '#94a3b8', label: '-' };
-    if (label.includes('Positive')) return { bg: '#d1fae5', color: '#065f46', label };
-    if (label === 'Neutral')        return { bg: '#dbeafe', color: '#1e40af', label };
-    return { bg: '#fee2e2', color: '#991b1b', label };
-};
-
 export const qualityColor = (score) => {
     if (score >= 80) return '#10b981';
     if (score >= 60) return '#f59e0b';

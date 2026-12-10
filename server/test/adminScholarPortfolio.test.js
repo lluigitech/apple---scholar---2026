@@ -260,10 +260,11 @@ test('compliance settings save penalty and recovery rules without no-submission 
   assert.doesNotMatch(savedQuery, /required_hours|service_hour_shortfall_deduction|extra_service_bonus|service_hours_completion_bonus/);
   assert.match(savedQuery, /late_submission_grace_count = 0/);
   assert.equal((savedQuery.match(/\?/g) || []).length, savedValues.length);
-  assert.equal(savedValues.length, 16);
+  assert.equal(savedValues.length, 15);
   assert.equal(savedValues[3], 2);
-  assert.equal(savedValues[10], 1);
-  assert.equal(savedValues[14], 2);
+  assert.equal(savedValues[9], 1);
+  assert.equal(savedValues[11], 1);
+  assert.equal(savedValues[13], 2);
 });
 
 test('compliance settings reject missing or incorrect passwords without saving', async () => {
